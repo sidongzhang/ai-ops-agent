@@ -39,5 +39,28 @@ package = false
 [dependency-groups]
 dev = [
     "pytest>=9.1.1",
+    "pytest-cov>=7.1.0",
     "requests>=2.34.2",
+    "ruff>=0.17.1",
 ]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+extend-exclude = ["migrations", ".venv"]
+
+[tool.ruff.lint]
+# 先只开"一定会错"的集合（语法/未定义/未使用/导入），风格类后续再逐步加
+# E9=语法错误，F=pyflakes（未定义名/未使用导入等）；风格类暂不开启，避免噪音
+select = ["E9", "F"]
+
+[tool.coverage.run]
+source = ["app"]
+omit = ["app/__init__.py"]
+
+[tool.coverage.report]
+skip_empty = true
+
+[tool.ruff.lint.per-file-ignores]
+# pytest fixture 通过参数名注入；与导入名同名是常规写法，F811 在此是误报
+"tests/test_reliable_restart.py" = ["F811", "F401"]
