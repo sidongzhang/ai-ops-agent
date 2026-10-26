@@ -247,7 +247,9 @@ def create_external_diagnosis(
         raise HTTPException(404,str(exc))
     try:
         # 外部链路（ALGP/SVOM）同样先做本地模型就绪检查，避免"提交后长时间无响应"。
-        ensure_model_ready(body.model_mode, getattr(body, "model_name", ""))
+        from app.services.workflows.conversation import repair_intent
+        if images or not repair_intent(body.question):
+            ensure_model_ready(body.model_mode, getattr(body, "model_name", ""))
     except LocalModelUnavailable as exc:
         abandon(session, submission_id)
         raise HTTPException(409, str(exc))

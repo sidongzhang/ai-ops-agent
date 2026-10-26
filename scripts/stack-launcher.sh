@@ -258,7 +258,7 @@ start_apps() {
   if [ -f "$collector_key_file" ]; then
     start_service collector-algp "$ROOT" \
       "backend/.venv/bin/python collector/run.py" \
-      "export PLATFORM_URL='http://127.0.0.1:$P_BACKEND' COLLECTOR_KEY='$(cat "$collector_key_file")' COLLECTOR_INTERVAL=30;"
+      "export PLATFORM_URL='http://127.0.0.1:$P_BACKEND' COLLECTOR_KEY='$(cat "$collector_key_file")' COLLECTOR_INTERVAL=30 AIOPS_EXECUTION_STATE_DIR='$RUN_DIR/executions';"
   else
     warn "跳过采集器：缺 $collector_key_file"
   fi

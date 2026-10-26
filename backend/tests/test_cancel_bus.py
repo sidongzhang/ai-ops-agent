@@ -2,11 +2,9 @@
 
 用临时 SQLite 引擎（经 set_session_factory 注入），不碰开发库。
 """
-import pytest
 import tempfile
 import threading
 import unittest
-from datetime import datetime, timezone
 from pathlib import Path
 
 from sqlmodel import Session, SQLModel, create_engine

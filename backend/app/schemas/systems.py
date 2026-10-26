@@ -160,6 +160,7 @@ class RestartExecuteOut(BaseModel):
     target_type: str
     target_resource: str
     detail: str
+    workflow_id: int | None = None
 
 
 class SystemOut(BaseModel):

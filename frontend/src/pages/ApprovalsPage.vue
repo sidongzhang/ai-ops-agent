@@ -1,11 +1,14 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRouter, useRoute } from 'vue-router'
 import { Modal, message } from 'ant-design-vue'
 import { CheckOutlined, CloseOutlined, ReloadOutlined } from '@ant-design/icons-vue'
 import api from '../api'
+import UnknownRestartResolution from '../features/diagnostics/components/UnknownRestartResolution.vue'
 
 const router = useRouter()
+const route = useRoute()
+const focused = ref(null)
 const loading = ref(false)
 const actionKey = ref(null)
 const activeTab = ref('pending')
@@ -32,6 +35,7 @@ const STATUS_LABELS = {
   done: '已执行',
   rejected: '已拒绝',
   error: '执行失败',
+  unknown: '执行结果未知', expired: '已过期', invalidated: '配置已变更', unrecovered: '探活未通过',
 }
 
 const STATUS_COLOR = {
@@ -41,6 +45,7 @@ const STATUS_COLOR = {
   rejected: 'default',
   error: 'error',
 }
+const EXECUTION_LABELS={queued:'等待派发',sending:'等待接收确认',accepted:'已接收',executing:'执行中',succeeded:'等待回查',verifying:'核实中',unknown:'执行结果未知',completed:'探活通过',unrecovered:'操作完成，探活未通过',failed:'执行失败',expired:'执行已过期',invalidated:'配置已变更'}
 
 const RISK_LABELS = {
   low: '低风险',
@@ -56,7 +61,7 @@ const RISK_COLOR = {
   manual: 'default',
 }
 
-const visibleItems = computed(() => (activeTab.value === 'pending' ? pending.value : processed.value))
+const visibleItems = computed(() => focused.value ? [focused.value] : (activeTab.value === 'pending' ? pending.value : processed.value))
 
 function formatTime(value) {
   if (!value) return '-'
@@ -89,6 +94,7 @@ function actionVerification(item) {
 
 async function load() {
   loading.value = true
+  focused.value = null
   try {
     const [{ data: pendingData }, { data: processedData }] = await Promise.all([
       api.get('/workflows/pending', {
@@ -105,6 +111,12 @@ async function load() {
         },
       }),
     ])
+    const sid = Number(route.query.system), wid = Number(route.query.workflow)
+    if (Number.isSafeInteger(sid) && sid > 0 && Number.isSafeInteger(wid) && wid > 0) {
+      const { data } = await api.get(`/systems/${sid}/workflow/${wid}`)
+      focused.value = data
+      activeTab.value = data.status === 'pending' ? 'pending' : 'processed'
+    }
     pending.value = pendingData.items || pendingData
     processed.value = processedData.items || processedData
     pendingTotal.value = pendingData.total ?? pending.value.length
@@ -132,7 +144,7 @@ function confirmApprove(item) {
   // 批准即对生产下发处置动作（含重启 / Redis 命令），不能裸点击执行
   Modal.confirm({
     title: '批准并立即执行该处置提案？',
-    content: `${actionSummary(item)}${item.question ? `\n触发问题：${item.question}` : ''}`,
+    content: `${actionSummary(item)}\n${item.proposed_action?.impact || '执行操作可能影响正在运行的业务，请确认影响范围。'}${item.question ? `\n触发问题：${item.question}` : ''}`,
     okText: '批准并执行',
     okType: 'danger',
     cancelText: '取消',
@@ -143,8 +155,10 @@ function confirmApprove(item) {
 async function decide(item, approved) {
   actionKey.value = `${item.id}-${approved ? 'approve' : 'reject'}`
   try {
-    const { data } = await api.post(`/systems/${item.system_id}/workflow/${item.id}/decision`, { approved })
-    message.success(approved ? '已批准并执行' : '已拒绝该提案')
+    const { data } = await api.post(`/systems/${item.system_id}/workflow/${item.id}/decision`, { approved }, { timeout: 130000 })
+    if (focused.value?.id === data.id) { focused.value = data; activeTab.value = data.status === 'pending' ? 'pending' : 'processed' }
+    const labels = { done: '操作完成，探活通过', unrecovered: '操作完成，探活未通过', unknown: '执行结果未知，请人工核实', expired: '申请已过期', invalidated: '配置已变更，请重新申请', approved: '正在执行及回查', rejected: '已拒绝' }
+    message.info(labels[data.status] || data.execution_result || '状态已更新')
     if (approved) {
       pending.value = pending.value.filter((current) => current.id !== item.id)
       processed.value = [data, ...processed.value.filter((current) => current.id !== data.id)]
@@ -160,7 +174,10 @@ async function decide(item, approved) {
   }
 }
 
+async function clearFocus() { focused.value = null; await router.replace('/approvals'); await load() }
+
 onMounted(load)
+watch(() => [route.query.system, route.query.workflow], load)
 </script>
 
 <template>
@@ -171,6 +188,7 @@ onMounted(load)
         <p class="page-sub">集中处理 AI 修复提案，查看历史审批与执行结果</p>
       </div>
       <div class="header-actions">
+        <a-button v-if="focused" @click="clearFocus">查看全部申请</a-button>
         <a-tag v-if="pending.length" color="warning" class="header-tag">{{ pending.length }} 条待处理</a-tag>
         <a-button :loading="loading" @click="load">
           <template #icon><ReloadOutlined /></template>
@@ -208,7 +226,7 @@ onMounted(load)
           <div class="approval-title-row">
             <span class="approval-action">{{ actionSummary(item) }}</span>
             <a-tag :color="STATUS_COLOR[item.status] || 'default'" class="flat-tag">
-              {{ STATUS_LABELS[item.status] || item.status }}
+              {{ EXECUTION_LABELS[item.execution?.phase] || STATUS_LABELS[item.status] || item.status }}
             </a-tag>
           </div>
           <div class="approval-meta">
@@ -225,8 +243,9 @@ onMounted(load)
           <p>{{ item.question }}</p>
         </div>
 
-        <p class="approval-diagnosis">{{ item.diagnosis }}</p>
+        <p v-if="!item.proposed_action?.execution_policy?.prepared" class="approval-diagnosis">{{ item.diagnosis }}</p>
 
+        <p v-if="item.proposed_action?.impact" class="approval-diagnosis">{{ item.proposed_action.impact }}</p>
         <div class="action-info">
           <a-tag v-if="actionRisk(item)" :color="RISK_COLOR[actionRisk(item)] || 'default'" class="flat-tag">
             {{ RISK_LABELS[actionRisk(item)] || actionRisk(item) }}
@@ -240,8 +259,18 @@ onMounted(load)
           <div class="detail-label">执行结果</div>
           <pre>{{ item.execution_result }}</pre>
         </div>
+        <details v-if="item.execution" class="result-block">
+          <summary>执行详情</summary>
+          <p>操作编号：{{ item.execution.operation_id }}</p>
+          <p>执行方：{{ item.execution.collector_id ? `采集器 #${item.execution.collector_id}` : '平台本机' }}</p>
+          <p>派发期限：{{ formatTime(item.execution.expires_at) }} · 开始派发：{{ formatTime(item.execution.sent_at) }}</p>
+          <pre>{{ item.execution.detail }}</pre>
+          <p v-if="item.execution.verification">回查：{{ item.execution.verification }}</p>
+          <p v-for="(event,i) in item.execution.timeline || []" :key="i">{{ formatTime(event.at) }} · {{ EXECUTION_LABELS[event.phase] || event.phase }}</p>
+        </details>
+        <UnknownRestartResolution v-if="item.status==='unknown'" :workflow="item" @updated="load" />
 
-        <div v-if="activeTab === 'pending'" class="approval-footer">
+        <div v-if="item.status === 'pending'" class="approval-footer">
           <a-button
             size="small"
             danger

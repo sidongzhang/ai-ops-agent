@@ -12,6 +12,15 @@ from app.core.config import settings
 from app.services.diagnostics.sandbox import run_python
 
 
+def _docker_daemon_ok() -> bool:
+    if not shutil.which("docker"):
+        return False
+    try:
+        return subprocess.run(["docker", "info"], capture_output=True, timeout=5).returncode == 0
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _sandbox_has_numpy() -> bool:
     interp = settings.sandbox_python or sys.executable
     try:
@@ -22,7 +31,8 @@ def _sandbox_has_numpy() -> bool:
 
 
 @pytest.mark.skipif(not _sandbox_has_numpy(), reason="沙箱解释器未安装 numpy/matplotlib")
-def test_sandbox_generates_png_chart():
+def test_sandbox_generates_png_chart(monkeypatch):
+    monkeypatch.setattr(settings, "sandbox_container_image", "")
     code = (
         "import matplotlib\n"
         "matplotlib.use('Agg')\n"
@@ -42,8 +52,8 @@ def test_sandbox_generates_png_chart():
 
 
 @pytest.mark.skipif(
-    not (settings.sandbox_container_image and shutil.which("docker")),
-    reason="未启用容器沙箱（SANDBOX_CONTAINER_IMAGE）",
+    not (settings.sandbox_container_image and _docker_daemon_ok()),
+    reason="未启用容器沙箱或 docker daemon 不可用",
 )
 def test_container_sandbox_blocks_network():
     """容器沙箱 --network none：脚本里的外网请求应当失败。"""

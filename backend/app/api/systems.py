@@ -44,6 +44,26 @@ from ..services.systems.service import (
 
 router = APIRouter(prefix="/systems", tags=["systems"])
 
+class UnknownRestartResolution(BaseModel):
+    note: str
+    confirmed_no_active_execution: bool
+
+@router.post('/{system_id}/workflow/{workflow_id}/acknowledge-unknown')
+def acknowledge_unknown_restart(system_id:int,workflow_id:int,body:UnknownRestartResolution,
+    session:Session=Depends(get_session),org_id:int=Depends(get_current_org_id),user:User=Depends(require_operator)):
+    from ..models.workflows import ActionWorkflow
+    from ..services.workflows.reliable import acknowledge_unknown
+    from ..services.workflows.service import to_workflow_out
+    workflow=session.get(ActionWorkflow,workflow_id)
+    if not workflow or workflow.org_id!=org_id or workflow.system_id!=system_id:
+        raise HTTPException(404,'申请不存在')
+    if not body.confirmed_no_active_execution:
+        raise HTTPException(400,'须先核实旧操作不再执行，并确认可能重复重启的风险')
+    try:acknowledge_unknown(session,workflow,user,body.note)
+    except PermissionError as exc:raise HTTPException(403,str(exc))
+    except ValueError as exc:raise HTTPException(400,str(exc))
+    return to_workflow_out(workflow)
+
 
 class DailyReportConfigIn(BaseModel):
     enabled: bool
@@ -257,7 +277,7 @@ def delete_service(system_id: int, service_id: int,
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc))
 
 
-@router.post("/{system_id}/services/restart", response_model=RestartExecuteOut)
+@router.post("/{system_id}/services/restart", response_model=RestartExecuteOut,status_code=status.HTTP_202_ACCEPTED)
 async def restart_service(
     system_id: int,
     body: RestartExecuteIn,
@@ -371,3 +391,13 @@ def update_restart_policy(
         raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc))
     except ValueError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
+
+
+from app.services.systems.restart_target import RestartTargetIn, configure_target
+
+@router.put('/{system_id}/services/{service_id}/restart-target', response_model=ServiceOut)
+def update_restart_target(system_id:int,service_id:int,body:RestartTargetIn,
+    session:Session=Depends(get_session),org_id:int=Depends(get_current_org_id),user:User=Depends(require_operator)):
+    try:return configure_target(session,system_id,service_id,org_id,body,user)
+    except PermissionError as exc:raise HTTPException(403,str(exc))
+    except LookupError as exc:raise HTTPException(404,str(exc))

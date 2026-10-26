@@ -19,7 +19,7 @@ def list_actions():
 
 @router.get("/workflows", response_model=WorkflowPageOut)
 def list_workflows(
-    status: str | None = Query(default=None, pattern="^(pending|processed|approved|done|rejected|error)$"),
+    status: str | None = Query(default=None, pattern="^(pending|processed|approved|done|rejected|error|unknown|expired|invalidated|unrecovered)$"),
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     session: Session = Depends(get_session),

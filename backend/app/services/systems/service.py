@@ -15,7 +15,7 @@ from app.repositories.systems import (
     list_services_for_system,
     list_systems_for_org,
 )
-from app.schemas import RestartPolicyOut, SystemCreate, SystemOut
+from app.schemas import RestartPolicyOut, ServiceIn, SystemCreate, SystemOut
 from app.services.systems.access import get_primary_collector, require_system
 from app.services.systems.configuration import (
     get_decrypted_notify,

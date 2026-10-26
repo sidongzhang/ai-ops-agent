@@ -7,7 +7,6 @@ Checkpointer 策略：
 """
 import logging
 import uuid
-from typing import Any
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import MemorySaver
@@ -127,3 +126,18 @@ async def resume_workflow(thread_id: str) -> tuple[str, str]:
         snapshot.values.get("final_status", "done"),
         snapshot.values.get("execution_result", ""),
     )
+
+
+async def execute_prepared_workflow(*, thread_id, system_id, org_id, question, diagnosis, descriptor, action):
+    """Reuse the existing execution node for a DB-claimed, deterministic proposal.
+
+    Only server code calls this after atomic approval. No model re-analysis and
+    no state supplied by a client are accepted as execution authority.
+    """
+    graph = _get_graph()
+    config = {"configurable": {"thread_id": thread_id}}
+    await graph.aupdate_state(config, {"system_id": system_id, "org_id": org_id,
+        "thread_id": thread_id, "question": question, "diagnosis": diagnosis,
+        "descriptor": descriptor, "proposed_action": action, "execution_result": "",
+        "final_status": ""}, as_node="analyze")
+    await graph.ainvoke(None, config)

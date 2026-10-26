@@ -11,7 +11,6 @@ from app.agent.runtime.contracts import RuntimeCompatibilityError, RuntimeBudget
 from app.agent.runtime.factory import get_runtime
 from app.agent.diagnostics.skill_router import match_skill
 from app.agent.diagnostics.knowledge.rewrite import rewrite_query
-from app.agent.diagnostics.knowledge.store import get_relevant_context_with_memories as get_relevant_context
 from app.repositories.systems import list_enabled_services_for_system
 from app.schemas import DiagnoseResponse
 from app.services.audit import record_audit_event
@@ -21,7 +20,6 @@ from app.services.diagnostics.evidence import (
     TOOL_LABELS,
     build_evidence_from_tool_calls,
     build_evidence_steps,
-    build_knowledge_refs,
     summarize_text,
 )
 from app.models.diagnostics import DiagnosisReport
@@ -33,8 +31,8 @@ from app.services.diagnostics.responses import build_diagnose_response as _build
 from app.services.diagnostics.templates import disabled_template_names as _disabled_template_names
 # 模板管理已拆到 templates.py，这里 re-export 保持既有 import 路径不变。
 from app.services.diagnostics.templates import (
-    list_diagnostic_templates,
-    update_diagnostic_templates,
+    list_diagnostic_templates as list_diagnostic_templates,
+    update_diagnostic_templates as update_diagnostic_templates,
 )
 from app.services.diagnostics.reports import save_diagnosis_report
 from app.services.systems.service import require_system
@@ -88,6 +86,9 @@ def _progress_recorder(report_id: int, org_id: int, system_id: int):
                     return
                 if report.org_id != org_id or report.system_id != system_id:
                     return
+                if event.get('kind') == 'reference_preparation':
+                    report.business_context={**(report.business_context or {}),'preparation':event['metadata']}
+                    session.add(report);session.commit();return
                 items = [dict(item) for item in (report.evidence or [])]
                 call_id = str(event.get("call_id") or "")
                 tool = str(event.get("tool") or "unknown")
@@ -153,6 +154,15 @@ def start_diagnosis(
     job_options: dict | None = None,
 ) -> DiagnoseResponse:
     system = require_system(session, system_id, org_id)
+    # Explicit repair intent creates an approval proposal before budget/model admission.
+    # Attachments retain their diagnosis path; their text never authorizes an action.
+    if not (job_options or {}).get("images"):
+        from app.services.workflows.conversation import prepare_repair
+        repair = prepare_repair(session, system, question, actor_id=actor_id, chat_id=chat_id,
+            follow_up_report_id=(job_options or {}).get("follow_up_report_id"),
+            submission_id=submission_id, external_request_id=external_request_id)
+        if repair is not None:
+            return repair
     if not chat_id and business_context:
         business_context = {key: value for key, value in business_context.items() if key != "chat_id"}
     if chat_id:
@@ -230,11 +240,10 @@ def start_resume(
     返回 (响应, 续跑载荷)。载荷为 None 表示"已经有人继续过"，本次不启动新执行。
     """
     from app.services.diagnostics.resume import (
-        ResumeNotPossible,
         find_existing_resume,
         prepare_resume,
     )
-    from app.services.diagnostics.usage import BudgetExceeded, release_budget, reserve_budget
+    from app.services.diagnostics.usage import BudgetExceeded, reserve_budget
 
     system = require_system(session, system_id, org_id)
     source = session.get(DiagnosisReport, source_report_id)
@@ -696,6 +705,20 @@ def _record_usage_and_settle(
     raise RuntimeExecutionError("用量账本/预算未能落库；预留保留，需要重试结算")
 
 
+def _followup_capabilities(session, system, services, actor_id):
+    from app.models.auth import User
+    from app.services.systems.restart import has_restart_permission, list_restartable_services
+    user_id = _user_id_from_actor(actor_id)
+    user = session.get(User, user_id) if user_id else None
+    permission = has_restart_permission(user, system) if user and user.org_id == system.org_id else None
+    return {'configured_restart_targets': [item['name'] for item in list_restartable_services(services) if item['restartable']],
+        'current_user_restart_permission': permission,
+        'execution_route': 'local' if system.local else 'collector',
+        'executor_online': True if system.local else None,
+        'execution_note': '远程执行连通性须由现有审批执行链路实时确认',
+        'approval_required': True, 'writes_executed_this_turn': False}
+
+
 def diagnose_system(
     session: Session,
     system_id: int,
@@ -737,6 +760,7 @@ def diagnose_system(
     intent = intent_text or question
     # 会话上下文要先于检索构建：多轮追问（"那怎么办"）需要它做 Query Rewrite
     conversation_context = ""
+    prev_report = None
     if follow_up_report_id:
         prev_report = session.get(DiagnosisReport, follow_up_report_id)
         if prev_report and prev_report.org_id == org_id and prev_report.system_id == system.id:
@@ -745,18 +769,33 @@ def diagnose_system(
                 f"上一轮问题: {(prev_report.question or '')[:300]}\n"
                 f"上一轮结论: {prev_answer}"
             )
+    services = list_enabled_services_for_system(session, system.id)
+    descriptor = system_to_descriptor(system, services)
+    from app.agent.harness.repair_followup import detect, build_profile, metadata as followup_metadata
+    kind = detect(intent, special=bool(images), native_resume=bool(message_history or prompt_override))
+    current_report = session.get(DiagnosisReport, existing_report_id) if existing_report_id else None
+    current_chat_id = (current_report.business_context or {}).get('chat_id') if current_report else None
+    scoped_source = prev_report if prev_report and prev_report.org_id == org_id and prev_report.system_id == system.id else None
+    followup_profile = build_profile(kind, scoped_source, descriptor,
+        _followup_capabilities(session, system, services, actor_id), current_chat_id=current_chat_id) if kind else None
     availability_only = is_availability_question(intent) and not images and not follow_up_report_id and not message_history
-    template = match_skill(intent, _disabled_template_names(system))
+    template = None if followup_profile else match_skill(intent, _disabled_template_names(system))
     if availability_only and template and template["name"] == "health_check":
         template = {**template, "steps": AVAILABILITY_STEPS}
     else:
         availability_only = False
-    descriptor = system_to_descriptor(system, list_enabled_services_for_system(session, system.id))
-    # Current availability comes from live probes. Knowledge remains available
-    # through tools; detailed, historical and follow-up requests retain retrieval.
-    # 追问只改写"检索用的 query"，交给模型的原始问题不变。
-    retrieval_query = intent if availability_only else rewrite_query(intent, conversation_context)
-    knowledge_context = "" if availability_only else get_relevant_context(retrieval_query, str(system.id))
+    from app.agent.harness.preparation import prepare, Prepared
+    if followup_profile:
+        preparation = Prepared((), {'version':1, 'state':'skipped', 'reason':'repair_followup'})
+        conversation_context = ''  # The dedicated prompt carries scoped, timestamped context.
+    elif availability_only:
+        preparation = Prepared((), {'version':1, 'state':'skipped', 'reason':'live_availability'})
+    else:
+        retrieval_query = rewrite_query(intent, conversation_context)
+        preparation = prepare(retrieval_query, str(system.id), org_id=org_id, cancel_token=cancel_token)
+    knowledge_context = preparation.context
+    from app.agent.diagnostics.tool_events import safe_emit
+    safe_emit(on_progress,{'kind':'reference_preparation','metadata':preparation.metadata})
     clock_hint = _clock_hint()
     dataset_query, data_catalog = _business_dataset_query(session, system, org_id, actor_id)
     archive_list, archive_read, archive_fetch, archive_raw = _archive_access(session, system, org_id)
@@ -860,6 +899,7 @@ def diagnose_system(
             question,
             org_id=org_id,
             system_id=system.id,
+            followup_profile=followup_profile,
             skill_steps=template["steps"] if template else "",
             knowledge_context=knowledge_context,
             conversation_context=conversation_context,
@@ -982,6 +1022,8 @@ def diagnose_system(
 
     from .verification import verification_calls as scoped_verification_calls
     verification_calls = scoped_verification_calls(session, existing_report_id, org_id, system.id, run.tool_calls)
+    if followup_profile and scoped_source and followup_profile['source_report_id']:
+        verification_calls = list(scoped_source.tool_calls or []) + verification_calls
     answer_text, guard_meta = apply_evidence_guard(
         run.answer,
         verification_calls,
@@ -998,7 +1040,8 @@ def diagnose_system(
     evidence_sources = _evidence_sources(template["steps"] if template else "", run.tool_calls)
     evidence_items = build_evidence_from_tool_calls(run.tool_calls)
     evidence_steps = build_evidence_steps(run.tool_calls)
-    knowledge_refs = build_knowledge_refs(system.id, run.tool_calls, question="" if availability_only else intent)
+    from app.agent.harness.preparation_references import references
+    knowledge_refs = references(preparation.hits,verification_calls)
     total_duration_ms = round((time.monotonic() - started_at) * 1000)
     log.info("[diagnosis-timing] report=%s total_ms=%s engine_ms=%s availability_only=%s",
              existing_report_id, total_duration_ms, run.duration_ms, availability_only)
@@ -1040,7 +1083,7 @@ def diagnose_system(
             DiagnosisReport.id == report.id, DiagnosisReport.org_id == org_id,
             DiagnosisReport.system_id == system.id, DiagnosisReport.status == 'running',
             DiagnosisReport.cancel_requested_at == report.cancel_requested_at,
-        ).values(business_context={**(report.business_context or {}), 'evidence_validation': guard_meta}))
+        ).values(business_context={**(report.business_context or {}), 'evidence_validation': guard_meta,'preparation':preparation.metadata, 'repair_followup':followup_metadata(followup_profile)}))
         # Result-stage evidence/audit must survive this Session closing. The
         # authoritative completed/failed event is written with terminal state.
         session.commit()
@@ -1063,7 +1106,7 @@ def diagnose_system(
             tool_calls=run.tool_calls,
             evidence=evidence_items,
             knowledge_refs=knowledge_refs,
-            business_context={"evidence_validation": guard_meta},
+            business_context={"evidence_validation": guard_meta,"preparation":preparation.metadata,"repair_followup":followup_metadata(followup_profile)},
             commit=True,
         )
     return _build_diagnose_response(
@@ -1089,7 +1132,7 @@ def diagnose_system(
         engine=getattr(run, "engine", "pydantic"),
         engine_version=getattr(run, "engine_version", ""),
         history_schema_version=getattr(run, "history_schema_version", 1),
-        business_context={"evidence_validation": guard_meta},
+        business_context={"evidence_validation": guard_meta,"preparation":preparation.metadata,"repair_followup":followup_metadata(followup_profile)},
     )
 
 

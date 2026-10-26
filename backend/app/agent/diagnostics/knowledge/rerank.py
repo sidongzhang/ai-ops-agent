@@ -14,6 +14,7 @@ import re
 
 from app.core.config import settings
 from ...harness.performance import measured
+from ...harness.preparation_budget import post, issue
 
 log = logging.getLogger(__name__)
 
@@ -30,7 +31,6 @@ def _timeout() -> float:
 
 @measured('preparation', 'rerank_api')
 def _rerank_via_api(query: str, docs: list[dict]) -> list[dict] | None:
-    import httpx
 
     url = settings.rerank_base_url.rstrip("/")
     if not url.endswith("/rerank"):
@@ -44,10 +44,9 @@ def _rerank_via_api(query: str, docs: list[dict]) -> list[dict] | None:
         "documents": [d.get("snippet", "") for d in docs],
         "top_n": len(docs),
     }
-    with httpx.Client(timeout=_timeout()) as client:
-        resp = client.post(url, json=payload, headers=headers)
-        resp.raise_for_status()
-        data = resp.json()
+    resp = post(url,timeout=_timeout(),json=payload,headers=headers)
+    resp.raise_for_status()
+    data = resp.json()
 
     results = data.get("results") or data.get("data") or []
     scored: list[tuple[float, dict]] = []
@@ -88,7 +87,6 @@ def _parse_scores(text: str, count: int) -> dict[int, float] | None:
 
 @measured('preparation', 'rerank_model')
 def _rerank_via_llm(query: str, docs: list[dict]) -> list[dict] | None:
-    import httpx
 
     from app.agent.llm import default_endpoint
 
@@ -103,18 +101,17 @@ def _rerank_via_llm(query: str, docs: list[dict]) -> list[dict] | None:
         f"问题：{query}\n候选：\n{listing}\n"
         '只输出 JSON 数组，如 [{"i":0,"s":8},{"i":1,"s":3}]，不要任何解释。'
     )
-    with httpx.Client(timeout=_timeout()) as client:
-        resp = client.post(
-            f"{endpoint.base_url.rstrip('/')}/chat/completions",
-            headers={"Authorization": f"Bearer {endpoint.api_key}", "Content-Type": "application/json"},
-            json={
-                "model": endpoint.model,
-                "messages": [{"role": "user", "content": prompt}],
-                "temperature": 0,
-            },
-        )
-        resp.raise_for_status()
-        content = resp.json()["choices"][0]["message"]["content"]
+    resp = post(
+        f"{endpoint.base_url.rstrip('/')}/chat/completions", timeout=_timeout(),
+        headers={"Authorization": f"Bearer {endpoint.api_key}", "Content-Type": "application/json"},
+        json={
+            "model": endpoint.model,
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0,
+        },
+    )
+    resp.raise_for_status()
+    content = resp.json()["choices"][0]["message"]["content"]
 
     scores = _parse_scores(content, len(docs))
     if not scores:
@@ -141,5 +138,6 @@ def rerank_documents(query: str, docs: list[dict]) -> list[dict]:
             if ordered:
                 return ordered
     except Exception as exc:  # noqa: BLE001 - 重排失败绝不能影响检索
-        log.warning("[rerank] 重排失败，按原顺序返回: %s", exc)
+        issue("rerank_unavailable")
+        log.warning("[rerank] 重排失败，按原顺序返回: %s",type(exc).__name__)
     return docs

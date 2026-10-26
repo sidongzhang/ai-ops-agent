@@ -1,4 +1,7 @@
 <script setup>
+import RepairProposal from './RepairProposal.vue'
+import AnswerPresentation from './AnswerPresentation.vue'
+import ReferencePreparation from './ReferencePreparation.vue'
 import AnswerDraft from './AnswerDraft.vue'
 import EvidenceValidation from './EvidenceValidation.vue'
 import DiagnosisPerformance from './DiagnosisPerformance.vue'
@@ -139,6 +142,7 @@ const STATUS_LABELS = {
   unrecovered: '已执行·未恢复',
   rejected: '已拒绝',
   error: '执行失败',
+  unknown: '结果未知', expired: '已过期', invalidated: '需要重新申请',
 }
 
 function isRestartAction(message) {
@@ -175,6 +179,13 @@ function modelOptionLabel(option) {
   // 后端会为「本地模型」带 available/reason（就绪检查）：未就绪时直接标出来，
   // 避免用户选了之后才发现跑不起来（本地模型加载失败会长时间无响应）。
   return option.available === false ? `${base}（未就绪）` : base
+}
+function updateRepair(item, workflow) {
+  item.repair = { ...item.repair, workflow }
+}
+function requestRestart(name) {
+  question.value = `申请重启 ${name}`
+  ask()
 }
 </script>
 
@@ -261,47 +272,50 @@ function modelOptionLabel(option) {
             </div>
           </div>
           <div v-else class="agent-response">
-            <div v-if="message.unverifiedReason" class="unverified-hint">
-              ⚠️ 本次未做任何工具取证（无工具调用、无证据步，结论也未引用知识库文档），
-              内容可能缺少实时证据支撑，请人工核实后再采信。
-            </div>
-            <AnswerDraft :stream="message.answerStream" :status="message.status" :render-md="renderMd" />
-            <div :class="['agent-answer', message.status === 'running' ? 'agent-answer--running' : '']">
-              <template v-if="message.status === 'running'">
-                <a-spin size="small" class="bubble__spin" />
-                <span v-html="renderMd(message.text)" />
+            <AnswerPresentation :status="message.status" :progress="message.text" :stream="message.answerStream" :preparation="message.preparation" :validation="message.evidenceValidation" :unverified="message.unverifiedReason">
+              <template #draft="{ text }"><div class="md" v-html="renderMd(text)" /></template>
+              <div v-if="message.status !== 'running'" class="agent-answer md" v-html="renderMd(message.text)" />
+              <RepairProposal v-if="message.repair" :repair="message.repair" :system-id="systemId" :can-approve="!!restartCapability?.has_permission"
+                @updated="workflow => updateRepair(message, workflow)" @target="name => requestRestart(name)" />
+              <template #details>
+                <AnswerDraft :stream="message.answerStream" :status="message.status" :render-md="renderMd" />
                 <ul v-if="message.liveSteps?.length" class="bubble__live-steps">
-                  <li
-                    v-for="step in message.liveSteps"
-                    :key="step.call_id || step.step"
-                    :class="['live-step', `live-step--${step.status || 'started'}`]"
-                  >
-                    <span class="live-step__icon">{{ liveStepIcon(step.status) }}</span>
-                    <span class="live-step__label">{{ step.label }}</span>
-                    <span class="live-step__detail">{{ step.detail }}</span>
+                  <li v-for="step in message.liveSteps" :key="step.call_id || step.step" class="live-step">
+                    <span>{{ liveStepIcon(step.status) }} {{ step.label }}</span><span>{{ step.detail }}</span>
                   </li>
                 </ul>
+                <ReferencePreparation :preparation="message.preparation" :status="message.status" />
+                <DiagnosisPerformance v-if="message.role === 'agent'" :key="message.reportId" :performance="message.performance" :load-details="async () => { const { data } = await api.get(`/systems/${systemId}/diagnosis-reports/${message.reportId}`); return data.business_context.performance }" />
+                <EvidenceValidation v-if="message.status === 'success'" :validation="message.evidenceValidation" :report-id="message.reportId" />
+                <DiagnosisEvidenceChain
+                  v-if="message.role === 'agent' && message.status !== 'running' && (message.evidence?.length || message.evidenceSources?.length || message.templateDescription || message.knowledgeRefs?.length)"
+                  :system-id="systemId"
+                  :template-description="message.templateDescription"
+                  :model="message.model"
+                  :duration-ms="message.durationMs"
+                  :total-tokens="message.totalTokens"
+                  :evidence-sources="message.evidenceSources"
+                  :evidence-steps="message.evidenceSteps"
+                  :evidence="message.evidence"
+                  :knowledge-refs="message.knowledgeRefs"
+                  :report-id="message.reportId"
+                  :report-type="message.reportType"
+                />
+
+                <!-- 用量/成本：本次 vs 会话累计；cost 为价格表估算（界面标 ≈，含估算时标注） -->
+                <div v-if="message.status !== 'running' && (message.totalTokens || message.usageComplete === false)" class="usage-line">
+                  <span v-if="message.totalTokens">本次 {{ message.totalTokens }} tokens</span>
+                  <span v-else>用量未确认</span>
+                  <template v-if="costText(message.costUsd, message.totalTokens)"> · {{ costText(message.costUsd, message.totalTokens) }}</template>
+                  <template v-if="message.conversationTokens && message.conversationTokens !== message.totalTokens">
+                    ｜本会话累计 {{ message.conversationTokens }} tokens
+                    <template v-if="costText(message.conversationCostUsd, message.conversationTokens)"> {{ costText(message.conversationCostUsd, message.conversationTokens) }}</template>
+                  </template>
+                  <span v-if="message.usageComplete === false" class="usage-warn" :title="message.usageGapReason">（用量或费用未完整确认）</span>
+                  <span class="usage-note">费用为估算值</span>
+                </div>
               </template>
-
-              <div v-else class="md" v-html="renderMd(message.text)" />
-            </div>
-
-            <DiagnosisPerformance v-if="message.role === 'agent'" :key="message.reportId" :performance="message.performance" :load-details="async () => { const { data } = await api.get(`/systems/${systemId}/diagnosis-reports/${message.reportId}`); return data.business_context.performance }" />
-            <EvidenceValidation v-if="message.status === 'success'" :validation="message.evidenceValidation" :report-id="message.reportId" />
-            <DiagnosisEvidenceChain
-              v-if="message.role === 'agent' && message.status !== 'running' && (message.evidence?.length || message.evidenceSources?.length || message.templateDescription || message.knowledgeRefs?.length)"
-              :system-id="systemId"
-              :template-description="message.templateDescription"
-              :model="message.model"
-              :duration-ms="message.durationMs"
-              :total-tokens="message.totalTokens"
-              :evidence-sources="message.evidenceSources"
-              :evidence-steps="message.evidenceSteps"
-              :evidence="message.evidence"
-              :knowledge-refs="message.knowledgeRefs"
-              :report-id="message.reportId"
-              :report-type="message.reportType"
-            />
+            </AnswerPresentation>
 
             <!-- 已停止：给「继续 / 强制刷新继续」；不可恢复时明确说明（不谎称可继续） -->
             <div v-if="message.status === 'cancelled'" class="cancelled-bar">
@@ -315,18 +329,7 @@ function modelOptionLabel(option) {
               <span v-else class="cancelled-note">未取得可恢复历史，无法继续</span>
             </div>
 
-            <!-- 用量/成本：本次 vs 会话累计；cost 为价格表估算（界面标 ≈，含估算时标注） -->
-            <div v-if="message.status !== 'running' && (message.totalTokens || message.usageComplete === false)" class="usage-line">
-              <span v-if="message.totalTokens">本次 {{ message.totalTokens }} tokens</span>
-              <span v-else>用量未确认</span>
-              <template v-if="costText(message.costUsd, message.totalTokens)"> · {{ costText(message.costUsd, message.totalTokens) }}</template>
-              <template v-if="message.conversationTokens && message.conversationTokens !== message.totalTokens">
-                ｜本会话累计 {{ message.conversationTokens }} tokens
-                <template v-if="costText(message.conversationCostUsd, message.conversationTokens)"> {{ costText(message.conversationCostUsd, message.conversationTokens) }}</template>
-              </template>
-              <span v-if="message.usageComplete === false" class="usage-warn" :title="message.usageGapReason">（用量或费用未完整确认）</span>
-              <span class="usage-note">费用为估算值</span>
-            </div>
+
           </div>
         </div>
 
@@ -716,7 +719,7 @@ function modelOptionLabel(option) {
 .usage-line { margin-top: 6px; font-size: 11px; color: var(--text-muted, #8a8f98); }
 .usage-warn { color: #faad14; margin-left: 4px; }
 .usage-note { margin-left: 6px; opacity: .75; }
-.user-bubble-wrap { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.user-bubble-wrap { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; width: 100%; min-width: 0; }
 .user-images { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .user-image-thumb {
   width: 76px; height: 76px; object-fit: cover; border-radius: 8px;

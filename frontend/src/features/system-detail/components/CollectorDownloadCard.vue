@@ -138,6 +138,7 @@ function deployCommand(key) {
     'docker build -f collector/Dockerfile -t aiops-collector:local .',
     `docker run -d --restart=unless-stopped \\`,
     '  --network host \\',
+    `  -v ${collectorContainerName()}-state:/var/lib/aiops-executions \\`,
     `  -e PLATFORM_URL="${platformUrl}" \\`,
     `  -e COLLECTOR_KEY="${key}" \\`,
     `  -e COLLECTOR_INTERVAL="30" \\`,

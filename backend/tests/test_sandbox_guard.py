@@ -4,7 +4,6 @@
 `run_python()` 于是静默改用本地解释器执行——那个进程读得到 `.env`、
 连得上内网与数据库。
 """
-import pytest
 
 from app.core.config import settings
 from app.services.diagnostics import sandbox

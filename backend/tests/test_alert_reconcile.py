@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from sqlmodel import Session, SQLModel, create_engine, select
+from sqlmodel import Session, SQLModel, create_engine
 
 from app.models.messages import SystemMessage
 from app.models.systems import MonitoredSystem

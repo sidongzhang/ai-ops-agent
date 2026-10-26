@@ -320,8 +320,8 @@ def cmd_eval(args, cases: list[dict]) -> int:
     print(f"   - {result['trajectories']}")
     print()
     print(
-        "总体（{group}）：成功率 {succ}% · RCA {rca} · Tool-F1 {f1} · 证据覆盖率 {evi}% · "
-        "幻觉率 {hal}% · 平均工具调用 {calls} · 平均耗时 {ms}ms".format(
+        "旧版 legacy-v1（{group}）：规则通过率 {succ}% · 证据词覆盖 {rca} · Tool-F1 {f1} · 有工具请求用例 {evi}% · "
+        "禁用短语命中率 {hal}% · 平均工具调用 {calls} · 平均耗时 {ms}ms".format(
             group=summary["meta"]["primary_group"],
             succ=overall.get("task_success_rate"),
             rca=overall.get("rca_accuracy"),
@@ -346,7 +346,7 @@ def cmd_eval(args, cases: list[dict]) -> int:
         rows = gate.evaluate(summary, thresholds)
         group = thresholds.get("ablation") or summary["meta"]["primary_group"]
         print()
-        print(f"🚦 门禁（阈值 {args.thresholds} · 消融组 {group}）：")
+        print(f"🚦 旧版规则门禁 legacy-v1（阈值 {args.thresholds} · 消融组 {group}，不代表诊断正确率）：")
         print(gate.format_rows(rows))
         if not gate.passed(rows):
             print("❌ 门禁未通过：存在指标回归（低于阈值/缺失）。", file=sys.stderr)

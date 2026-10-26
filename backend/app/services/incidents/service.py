@@ -67,7 +67,6 @@ def attach_message_to_incident(
         incident.message_count += 1
         incident.last_seen = now
     else:
-        services = "、".join(failed_services)
         incident = Incident(
             org_id=system.org_id,
             system_id=system.id,

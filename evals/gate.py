@@ -33,6 +33,12 @@ def load_thresholds(path: str | Path) -> dict:
 def evaluate(summary: dict, thresholds: dict) -> list[dict]:
     """返回逐项判定：[{metric, op, threshold, actual, passed}]。"""
     meta = summary.get("meta", {}) or {}
+    # Missing versions in archived files mean legacy-v1, never quality-v2.
+    actual_version = summary.get("version") or meta.get("metric_version", "legacy-v1")
+    expected_version = thresholds.get("metric_version", "legacy-v1")
+    if actual_version != expected_version or actual_version != "legacy-v1":
+        return [{"metric": "metric_version", "op": "==", "threshold": expected_version,
+                 "actual": actual_version, "passed": False}]
     group = thresholds.get("ablation") or meta.get("primary_group") or "full"
     metrics = (
         (summary.get("ablations", {}) or {}).get(group, {}).get("overall")

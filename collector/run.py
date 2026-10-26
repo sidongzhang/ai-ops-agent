@@ -21,7 +21,7 @@
   python collector/run.py --once     # 跑一轮即退出（便于测试/cron，跳过 WS）
   COLLECTOR_WS=false python collector/run.py  # 禁用下行通道
 """
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 import logging
 import os
 import sys

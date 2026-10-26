@@ -121,7 +121,6 @@ from sqlmodel import select
 from ..models.knowledge import (
     CONFIDENCE_HUMAN,
     VALIDITY_CONFIRMED,
-    VALIDITY_FAILED,
     KnowledgeMemory,
 )
 
@@ -164,7 +163,6 @@ def confirm_knowledge_memory(
     """人工确认记忆有效：confidence → 1.0，检索权重提升到最高。"""
     from datetime import datetime, timezone
 
-    from ..models.knowledge import CONFIDENCE_HUMAN, VALIDITY_CONFIRMED
 
     memory = session.get(KnowledgeMemory, memory_id)
     if not memory or memory.org_id != org_id:

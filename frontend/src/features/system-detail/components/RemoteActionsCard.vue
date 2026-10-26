@@ -201,7 +201,7 @@ onMounted(loadRecentWorkflows)
                     {{ item.target_type === 'systemd' ? `systemd：${item.systemd_unit}` : `容器：${item.container}` }}
                   </div>
                 </div>
-                <a-button size="small" @click="emit('restart-service', { name: item.name })">重启</a-button>
+                <a-button size="small" @click="emit('restart-service', { name: item.name })">申请重启</a-button>
               </div>
             </div>
           </div>

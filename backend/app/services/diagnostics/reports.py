@@ -113,6 +113,15 @@ def _report_out(row: DiagnosisReport, session: Session | None = None, *, perform
     if session is not None:
         from .performance import read as read_performance
         payload['business_context']['performance']=read_performance(session,row,detail=performance_detail)
+    if session is not None:
+        repair = dict(payload['business_context'].get('repair_request') or {})
+        if repair.get('workflow_id'):
+            from app.models.workflows import ActionWorkflow
+            from app.services.workflows.conversation import workflow_view
+            workflow = session.get(ActionWorkflow, repair['workflow_id'])
+            if workflow and workflow.org_id == row.org_id and workflow.system_id == row.system_id:
+                repair['workflow'] = workflow_view(session, workflow)
+                payload['business_context']['repair_request'] = repair
     return DiagnosisReportOut(**payload)
 
 

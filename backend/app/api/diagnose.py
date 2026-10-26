@@ -68,13 +68,15 @@ def diagnose_system(
         # 选了本地模型就先做一次廉价就绪检查：没就绪就立刻报错。
         # 否则会"卡在 prefill"很久（实测 7B 放不下内存时 >8 分钟 0 输出、最后被 OOM kill），
         # 用户会以为平台坏了。
-        ensure_model_ready(body.model_mode, body.model_name)
+        from app.services.workflows.conversation import repair_intent
+        if images or not repair_intent(body.question):
+            ensure_model_ready(body.model_mode, body.model_name)
     except LocalModelUnavailable as exc:
         raise HTTPException(409, str(exc))
     from ..services.diagnostics.usage import BudgetExceeded
     from ..agent.runtime.factory import get_runtime
     from ..agent.runtime.contracts import RuntimeCompatibilityError
-    if body.runtime_engine == "pi":
+    if body.runtime_engine == "pi" and (images or not repair_intent(body.question)):
         try:
             get_runtime("pi").preflight({"images": images, "model_mode": body.model_mode, "model_name": body.model_name})
         except RuntimeCompatibilityError as exc:

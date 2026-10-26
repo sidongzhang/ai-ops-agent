@@ -59,7 +59,7 @@ METRIC_FORMULAS: dict[str, str] = {
     "rca_accuracy": "Σ(每个 evidence_key 命中权重)/len(evidence_keys)，全命中=1、部分命中=0.5、未命中=0",
     "tool_selection_f1": "以 required_tools 为正类，对实际调用工具名集合算 P/R/F1 后宏平均",
     "tool_param_validity": "tool_call 中 status==success 的占比（近似：只反映工具函数是否报错）",
-    "evidence_coverage_rate": "至少调用过 1 个工具才下结论的用例占比（对齐 diagnosis_evidence_rate_pct）",
+    "evidence_coverage_rate": "至少出现 1 个工具调用记录的用例占比；不判断是否成功、相关或充分",
     "avg_tool_calls": "平均每次诊断的 tool_call 数",
     "avg_progress_events": "on_progress 回调收到的进度事件数均值（tool_start/tool_end 各计一次）",
     "redundant_call_rate": "(tool_call 总数 - 去重后的 tool+参数 组合数)/总数",
@@ -102,7 +102,9 @@ def build_summary(records: Sequence[dict], cases: Sequence[dict], meta: dict,
     primary_rows = groups.get(primary, [])
 
     summary = {
-        "meta": {**meta, "ablation_groups": ordered_groups, "primary_group": primary},
+        "meta": {**meta, "metric_version": "legacy-v1", "reference_status": "pending",
+                 "quality_claim": "heuristics only; not diagnostic accuracy",
+                 "ablation_groups": ordered_groups, "primary_group": primary},
         "overall": aggregate(primary_rows),
         "by_fault_type": group_by_fault_type(primary_rows),
         "ablations": ablations,
@@ -186,7 +188,8 @@ def render_markdown(summary: dict) -> str:
     primary = meta.get("primary_group", ordered_groups[0] if ordered_groups else "")
 
     lines: list[str] = []
-    lines.append("# LLM Agent 离线评测报告")
+    lines.append("# LLM Agent 离线评测报告（旧版 legacy-v1）")
+    lines.append("旧版启发式指标不代表诊断正确率；预设参考答案尚未经新版逐例核实，不能与 quality-v2 直接比较。")
     lines.append("")
     if dry:
         lines.append(
@@ -241,9 +244,9 @@ def render_markdown(summary: dict) -> str:
     lines.append(f"- `tool_degraded_rate`：{METRIC_FORMULAS['tool_degraded_rate']}")
     lines.append("")
     lines.append(
-        "线上对齐：`evidence_coverage_rate` ↔ `analytics.diagnosis_evidence_rate_pct`；"
-        "`task_success_rate` 是 analytics `diagnosis_success_rate_pct` 的离线严格版"
-        "（线上只统计诊断是否完成，离线额外要求工具命中 + 证据词命中 + 无幻觉）。"
+        "历史字段 diagnosis_evidence_rate_pct / diagnosis_success_rate_pct 仅为兼容别名。"
+        "离线启发式通过率与线上执行完成率不是同一口径，不可直接对齐；"
+        "禁用短语命中也不是通用幻觉检测。新版分维度评审见 quality.py / QUALITY_RUBRIC.md。"
     )
     lines.append("")
     lines.append("产物：`summary.json`（机器可读）、`summary.md`（本文件）、`trajectories.jsonl`（每条用例完整 tool_calls 轨迹）。")

@@ -47,7 +47,8 @@ def _load(system_id: int) -> tuple[list[dict], Counter, float]:
 
     from app.core.database import engine
 
-    with engine.connect() as conn:
+    from ...harness.preparation_budget import connection
+    with connection(engine) as conn:
         rows = conn.execute(
             text("SELECT source, content FROM knowledge_chunks WHERE system_id = :sid"),
             {"sid": system_id},
@@ -140,6 +141,8 @@ def bm25_hits(query: str, system_id: str | int, limit: int = 16) -> list[dict]:
     try:
         docs, df, avgdl = _index(sid)
     except Exception as exc:  # noqa: BLE001 - 关键词路失败不应让检索整体失败
-        log.warning("[bm25] 索引加载失败（跳过关键词召回）: %s", exc)
+        from ...harness.preparation_budget import issue
+        issue("keyword_index_unavailable")
+        log.warning("[bm25] 索引加载失败（跳过关键词召回）: %s",type(exc).__name__)
         return []
     return rank(query, docs, df, avgdl, limit=limit)

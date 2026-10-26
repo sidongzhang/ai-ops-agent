@@ -33,6 +33,13 @@ def _system_names(session: Session, system_ids: set[int]) -> dict[int, str]:
 
 
 def to_workflow_out(workflow: ActionWorkflow, *, system_name: str = "") -> WorkflowOut:
+    from app.services.workflows.conversation import recover_stale_execution
+    # Callers pass attached ORM rows; reads reconcile only expired/unknown state.
+    from sqlalchemy.orm import object_session
+    db = object_session(workflow)
+    if db is not None:
+        recover_stale_execution(db, workflow)
+    from app.services.workflows.reliable import view
     proposed_action = normalize_action(workflow.proposed_action)
     return WorkflowOut(
         id=workflow.id,
@@ -52,6 +59,7 @@ def to_workflow_out(workflow: ActionWorkflow, *, system_name: str = "") -> Workf
         approved_at=workflow.approved_at,
         executed_at=workflow.executed_at,
         created_at=workflow.created_at,
+        execution=view(db,workflow.id) if db is not None else None,
     )
 
 
@@ -62,6 +70,13 @@ def _apply_action_metadata(workflow: ActionWorkflow, descriptor: dict, proposed_
     workflow.target_service = str(enriched.get("service", "") or "")
     workflow.target_resource = str(enriched.get("target_resource", "") or "")
     workflow.execution_mode = str(enriched.get("execution_mode", "") or "")
+    if enriched.get('type') in ('restart_container','restart_systemd'):
+        from datetime import timedelta
+        from app.services.workflows.conversation import binding, APPROVAL_SECONDS
+        policy=dict(enriched.get('execution_policy') or {})
+        policy.setdefault('binding',binding(descriptor,enriched))
+        policy.setdefault('expires_at',(datetime.now(timezone.utc)+timedelta(seconds=APPROVAL_SECONDS)).isoformat())
+        workflow.proposed_action={**enriched,'execution_policy':policy}
 
 
 def _workflow_question(question: str, context: dict) -> str:
@@ -225,103 +240,150 @@ def get_workflow(session: Session, system_id: int, workflow_id: int, org_id: int
 
 
 async def decide_workflow(
-    session: Session,
-    system_id: int,
-    workflow_id: int,
-    org_id: int,
-    body: WorkflowDecision,
-    current_user: User,
+    session: Session, system_id: int, workflow_id: int, org_id: int,
+    body: WorkflowDecision, current_user: User,
 ) -> WorkflowOut:
+    """The DB claim owns execution authority; HTTP retries never resend writes."""
+    import asyncio
+    from sqlalchemy import update
+    from datetime import timedelta
+    from app.services.workflows.conversation import (
+        APPROVAL_SECONDS, EXECUTION_SECONDS, binding, stamp, recover_stale_execution,
+    )
+    # Serialize approval claims for the same system as well as each workflow.
+    # This prevents two different proposals restarting the same target together.
+    from app.services.diagnostics.chats import lock_system
+    lock_system(session, system_id, org_id)
     workflow = get_workflow_for_org(session, workflow_id, system_id, org_id)
     if not workflow:
         raise LookupError("工作流不存在")
-    if workflow.status != "pending":
-        raise ValueError(f"工作流已结束（status={workflow.status}），不可重复决策")
-
     system = require_system(session, system_id, org_id)
-    if workflow.proposed_action.get("type") in ("restart_container", "restart_systemd") and not has_restart_permission(current_user, system):
+    # The service enforces roles too, so direct callers cannot bypass the route.
+    if current_user.org_id != org_id or current_user.role not in {"owner", "operator"}:
+        raise PermissionError("当前账号没有审批权限")
+    action = dict(workflow.proposed_action or {})
+    restart = action.get("type") in ("restart_container", "restart_systemd")
+    if restart and not has_restart_permission(current_user, system):
         raise PermissionError("当前用户没有该系统的重启权限")
-
-    if not body.approved:
-        workflow.status = "rejected"
-        workflow.execution_result = body.reason or "用户拒绝"
-        workflow.updated_at = datetime.now(timezone.utc)
-        session.add(workflow)
-        record_audit_event(
-            session,
-            org_id=org_id,
-            system_id=system_id,
-            actor_type="user",
-            actor_id=str(current_user.id),
-            event_type="workflow.rejected",
-            target_type="workflow",
-            target_id=str(workflow.id),
-            status="success",
-            input={"reason": body.reason},
-            output={"question": workflow.question},
-        )
-        session.commit()
+    recover_stale_execution(session, workflow)
+    if workflow.status != "pending":
+        # Return the existing decision/result, including execution unknown. No
+        # graph resume and no command dispatch on a replay.
+        return to_workflow_out(workflow, system_name=system.name)
+    now = datetime.now(timezone.utc)
+    policy = dict(action.get("execution_policy") or {})
+    expires = stamp(policy.get("expires_at")) or (stamp(workflow.created_at) + timedelta(seconds=APPROVAL_SECONDS))
+    state, result = ("approved", "等待执行方确认") if body.approved else ("rejected", body.reason or "用户拒绝")
+    descriptor = system_to_descriptor(system, list_enabled_services_for_system(session, system_id))
+    if body.approved:
+        if now >= expires:
+            state, result = "expired", "审批申请已超过15分钟，请重新提交，不会执行。"
+        elif restart:
+            try:
+                current_binding = binding(descriptor, action)
+                if policy.get("binding") and current_binding != policy["binding"]:
+                    raise RuntimeError("服务注册配置已变更")
+            except RuntimeError as exc:
+                state, result = "invalidated", f"{exc}；请重新生成提案，不会执行。"
+    if state == "approved" and restart:
+        active = session.exec(select(ActionWorkflow).where(ActionWorkflow.org_id == org_id,
+            ActionWorkflow.system_id == system_id, ActionWorkflow.id != workflow_id,
+            ActionWorkflow.status == "approved", ActionWorkflow.target_service == workflow.target_service)).first()
+        if active is not None:
+            recover_stale_execution(session, active)
+            if active.status == "approved":
+                raise ValueError("该服务已有操作正在执行，请等待其结果后再审批")
+    if state == "approved":
+        policy["execution_deadline"] = (now + timedelta(seconds=EXECUTION_SECONDS)).isoformat()
+        action["execution_policy"] = policy
+    values = {"status": state, "execution_result": result, "updated_at": now}
+    if state == "approved":
+        values.update(approved_by_user_id=current_user.id, approved_at=now, proposed_action=action)
+    changed = session.execute(update(ActionWorkflow).where(ActionWorkflow.id == workflow.id,
+        ActionWorkflow.org_id == org_id, ActionWorkflow.system_id == system_id,
+        ActionWorkflow.status == "pending").values(**values)).rowcount
+    if changed != 1:
+        session.rollback()
         session.refresh(workflow)
         return to_workflow_out(workflow, system_name=system.name)
-
-    workflow.status = "approved"
-    workflow.approved_by_user_id = current_user.id
-    workflow.approved_at = datetime.now(timezone.utc)
-    workflow.updated_at = workflow.approved_at
-    session.add(workflow)
-    record_audit_event(
-        session,
-        org_id=org_id,
-        system_id=system_id,
-        actor_type="user",
-        actor_id=str(current_user.id),
-        event_type="workflow.approved",
-        target_type="workflow",
-        target_id=str(workflow.id),
-        status="success",
-        input={"question": workflow.question},
-        output={"proposed_action": workflow.proposed_action},
-    )
+    execution_id=None
+    if state=='approved' and restart:
+        from app.services.workflows.reliable import prepare
+        execution_id=prepare(session,workflow,descriptor)
+    record_audit_event(session, org_id=org_id, system_id=system_id, actor_type="user",
+        actor_id=str(current_user.id), event_type=f"workflow.{state}", target_type="workflow",
+        target_id=str(workflow.id), status=state, input={"approved": body.approved},
+        output={"service": workflow.target_service, "reason": result})
     session.commit()
-
-    try:
-        await resume_workflow(workflow.thread_id)
-    except Exception as exc:
-        workflow.status = "error"
-        workflow.execution_result = str(exc)
-        workflow.updated_at = datetime.now(timezone.utc)
-        workflow.executed_at = workflow.updated_at
-        session.add(workflow)
-        record_audit_event(
-            session,
-            org_id=org_id,
-            system_id=system_id,
-            actor_type="platform",
-            actor_id="workflow",
-            event_type="workflow.execution_failed",
-            target_type="workflow",
-            target_id=str(workflow.id),
-            status="error",
-            input={"thread_id": workflow.thread_id},
-            output={"error": str(exc)},
-        )
-        session.commit()
-        raise RuntimeError(f"执行失败: {exc}") from exc
-
     session.refresh(workflow)
-    record_audit_event(
-        session,
-        org_id=org_id,
-        system_id=system_id,
-        actor_type="platform",
-        actor_id="workflow",
-        event_type="workflow.executed",
-        target_type="workflow",
-        target_id=str(workflow.id),
-        status=workflow.status,
-        input={"thread_id": workflow.thread_id, "proposed_action": workflow.proposed_action},
-        output={"execution_result": workflow.execution_result},
-        commit=True,
-    )
+    if state != "approved":
+        return to_workflow_out(workflow, system_name=system.name)
+
+    if restart:
+        async def reliable_execution():
+            from app.services.workflows.reliable import dispatch,verify,TERMINAL
+            from app.models.restart_executions import RestartExecution
+            from app.core.database import engine
+            try:
+                await dispatch(execution_id)
+                for _ in range(100):
+                    with Session(engine) as db:
+                        row=db.get(RestartExecution,execution_id)
+                        phase=row.phase
+                    if phase in ('succeeded','verifying'):
+                        await verify(execution_id)
+                        break
+                    if phase in TERMINAL or phase in ('unknown','queued'):break
+                    await asyncio.sleep(.5)
+            except Exception:
+                pass # durable sending/unknown state is reconciled without replay
+        task=asyncio.create_task(reliable_execution())
+        _executions.add(task);task.add_done_callback(_executions.discard)
+        await asyncio.shield(task)
+        session.refresh(workflow)
+        return to_workflow_out(workflow,system_name=system.name)
+
+    async def execute():
+        try:
+            if policy.get("prepared"):
+                from app.agent.workflows.runner import execute_prepared_workflow
+                await asyncio.wait_for(execute_prepared_workflow(
+                    thread_id=workflow.thread_id, system_id=system_id, org_id=org_id,
+                    question=workflow.question, diagnosis=workflow.diagnosis,
+                    descriptor=descriptor, action=action), timeout=EXECUTION_SECONDS)
+            else:
+                await asyncio.wait_for(resume_workflow(workflow.thread_id), timeout=EXECUTION_SECONDS)
+        except BaseException as exc:
+            # A timeout/disconnection does not prove that the restart failed.
+            # Use a fresh session: the HTTP connection may already be gone.
+            from app.core.database import engine
+            with Session(engine) as db:
+                db.execute(update(ActionWorkflow).where(ActionWorkflow.id == workflow_id,
+                    ActionWorkflow.status == "approved").values(status="unknown",
+                    execution_result="执行结果未确认，操作可能已经发生，请人工核实；不会自动重试。",
+                    updated_at=datetime.now(timezone.utc)))
+                db.commit()
+            if isinstance(exc, asyncio.CancelledError):
+                raise
+        finally:
+            from app.core.database import engine
+            with Session(engine) as db:
+                row = db.get(ActionWorkflow, workflow_id)
+                record_audit_event(db, org_id=org_id, system_id=system_id,
+                    actor_type="platform", actor_id="workflow", event_type="workflow.executed",
+                    target_type="workflow", target_id=str(workflow_id),
+                    status=row.status if row else "unknown", input={},
+                    output={"execution_result": row.execution_result if row else "unknown"}, commit=True)
+
+    task = asyncio.create_task(execute())
+    _executions.add(task)
+    task.add_done_callback(_executions.discard)
+    # A caller disconnect does not cancel the approved execution task.
+    await asyncio.shield(task)
     session.refresh(workflow)
     return to_workflow_out(workflow, system_name=system.name)
+
+
+# Keep approved tasks alive even if the originating request disconnects. A
+# process crash is intentionally not recovered by re-executing the command.
+_executions = set()

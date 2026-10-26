@@ -87,3 +87,20 @@ def test_production_accepts_strong_secret_and_key() -> None:
         encryption_key=Fernet.generate_key().decode(),
     )
     assert settings.is_production is True
+
+
+def test_settings_repr_and_errors_do_not_disclose_credentials():
+    cfg = Settings(_env_file=None, jwt_secret='j' * 48,
+                   database_url='postgresql://user:DO_NOT_PRINT_DATABASE_PASSWORD@invalid/db',
+                   deepseek_api_key='DO_NOT_PRINT_PROVIDER_KEY',
+                   llm_api_base_url='https://invalid/DO_NOT_PRINT_AUTHENTICATED_URL',
+                   feishu_app_secret='DO_NOT_PRINT_APP_SECRET',
+                   mcp_servers='DO_NOT_PRINT_MCP_AUTH')
+    for displayed in (repr(cfg), str(cfg)):
+        assert 'DO_NOT_PRINT_' not in displayed
+        assert 'j' * 48 not in displayed
+        assert '<redacted>' in displayed
+    assert cfg.deepseek_api_key == 'DO_NOT_PRINT_PROVIDER_KEY'  # Runtime value remains a string.
+    with pytest.raises(ValueError) as exc:
+        Settings(_env_file=None, environment='production', jwt_secret='DO_NOT_PRINT_INVALID_SECRET')
+    assert 'input_value=' not in str(exc.value)

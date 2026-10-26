@@ -72,8 +72,12 @@ class DiagnosisReport(SQLModel, table=True):
         那是有依据的，不能标；而"我拿不到数据"式的回答不会引用任何文档。
         采用**读取时派生**而非加列：历史报告立刻生效，无需迁移。
         """
+        if self.report_type == "repair_request":
+            return ""  # Proposals make no realtime health claim.
         if self.status != "success" or not (self.answer or "").strip():
             return ""
+        if (self.business_context or {}).get('repair_followup',{}).get('clarification') is True:
+            return ''  # An object-clarification question makes no realtime claim.
         if (self.business_context or {}).get('interaction',{}).get('resolved')=='chat':
             return ''
         if self.tool_calls or self.evidence or self.evidence_sources:

@@ -72,6 +72,7 @@ async def execute_node(state: WorkflowState) -> dict:
         execute_workflow_action,
         verification_summary,
         verify_action_recovery_async,
+        verify_prepared_recovery,
     )
 
     thread_id = state["thread_id"]
@@ -79,15 +80,22 @@ async def execute_node(state: WorkflowState) -> dict:
 
     try:
         execution_result = await execute_workflow_action(state, action)
-        recovered, verification = await verify_action_recovery_async(state, action)
-        combined_result = f"{execution_result}\n\n{verification_summary(recovered, verification)}"
+        try:
+            verifier = verify_prepared_recovery if (action.get("execution_policy") or {}).get("prepared") else verify_action_recovery_async
+            recovered, verification = await verifier(state, action)
+        except Exception:
+            recovered, verification = False, "操作已完成，但健康回查不可用，业务恢复尚未确认。"
+
+        summary = (verification_summary(recovered, verification)
+                   if action.get("type") in ("restart_container", "restart_systemd") else verification)
+        combined_result = f"{execution_result}\n\n{summary}"
         # 执行成功但未恢复 ≠ 执行失败：用独立状态，避免 UI 误报"执行失败"
         final_status = "done" if recovered else "unrecovered"
         update_workflow_db(thread_id, final_status, combined_result, executed=True)
         # 结构化记忆验证闭环：回查结果直接回填记忆有效性（recovered→confirmed / 失败→failed 防污染）
         from app.core.config import settings as app_settings
 
-        if app_settings.diagnosis_memory_enabled and state.get("diagnosis"):
+        if app_settings.diagnosis_memory_enabled and state.get("diagnosis") and not (action.get("execution_policy") or {}).get("prepared"):
             from ...services.knowledge.memory import save_memory
 
             save_memory(
@@ -102,6 +110,10 @@ async def execute_node(state: WorkflowState) -> dict:
         return {"execution_result": combined_result, "final_status": final_status}
     except Exception as exc:
         error = str(exc)
-        update_workflow_db(thread_id, "error", error, executed=True)
+        uncertain = action.get("type") in ("restart_container", "restart_systemd", "run_redis_command")
+        status = "unknown" if uncertain else "error"
+        if uncertain:
+            error = f"执行结果未确认：{error}。操作可能已经发生，请人工核实，不会自动重试。"
+        update_workflow_db(thread_id, status, error, executed=True)
         log.error("[workflow:%s] 执行失败: %s", thread_id, error)
-        return {"execution_result": error, "final_status": "error"}
+        return {"execution_result": error, "final_status": status}

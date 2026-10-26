@@ -102,12 +102,16 @@ class PiRuntime:
         fields['execution_tracker'] = ExecutionTracker()
         deps = AgentDeps(request.descriptor, question=request.question, scope=RunScope(request.org_id, request.system_id, run_id), **fields)
         chat_only=opts.get('interaction_kind')=='chat'
+        if opts.get('followup_profile'):
+            from ..harness.repair_followup import allowed_tools
+            deps.allowed_tools=allowed_tools(opts['followup_profile'])
         if chat_only: deps.allowed_tools=frozenset()
+        directory=[t for t in pi_tool_directory() if deps.allowed_tools is None or t['name'] in deps.allowed_tools]
         binding = register_binding(deps.scope, deps)
         from ..harness.chat_profile import CHAT_RULES,chat_prompt
         body = {'run_id':run_id, 'scope':{'org_id':request.org_id,'system_id':request.system_id},
-                'question':opts.get('prompt_override') or (chat_prompt(request.question,opts.get('chat_context')) if chat_only else request.question),'system_prompt':CHAT_RULES if chat_only else build_system_prompt(deps, allowed_tools={t["name"] for t in pi_tool_directory()}),
-                'model_profile':'default','gateway_token':binding.token,'tools':[] if chat_only else pi_tool_directory(),
+                'question':opts.get('prompt_override') or (chat_prompt(request.question,opts.get('chat_context')) if chat_only else request.question),'system_prompt':CHAT_RULES if chat_only else build_system_prompt(deps, allowed_tools={t["name"] for t in directory}),
+                'model_profile':'default','gateway_token':binding.token,'tools':[] if chat_only else directory,
                 'limits':{'requests':min(settings.diagnosis_request_limit,12),'tools':min(settings.diagnosis_tool_calls_limit,24),'tokens':min(settings.diagnosis_token_limit,100000)}}
         if checkpoint is not None: body['checkpoint'] = checkpoint
         url = settings.pi_runtime_url.rstrip('/')

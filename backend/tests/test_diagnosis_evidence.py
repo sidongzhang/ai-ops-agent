@@ -27,33 +27,24 @@ class DiagnosisEvidenceTests(unittest.TestCase):
         self.assertIn("Prometheus 指标", steps[0])
 
     def test_build_knowledge_refs(self) -> None:
-        from unittest.mock import patch
-
-        with patch("app.services.diagnostics.evidence.search_with_memories") as search_mock, patch(
-            "app.services.diagnostics.evidence.read_doc"
-        ) as read_mock:
-            search_mock.return_value = [{"name": "runbook.md", "snippet": "Redis 内存高", "score": 0.9}]
-            read_mock.return_value = "# Runbook\n\n完整排查步骤"
-            refs = build_knowledge_refs(
-                1,
-                [{"tool": "search_knowledge_base", "input": {"query": "Redis 内存"}}],
-            )
+        # build_knowledge_refs 现在是纯适配器：只整理"已经交给模型"的材料，不再检索
+        refs = build_knowledge_refs(
+            1,
+            [{"tool": "search_knowledge_base", "status": "success",
+              "knowledge_refs": [{"name": "runbook.md", "snippet": "Redis 内存高", "score": 0.9}]}],
+        )
         self.assertEqual(refs[0]["name"], "runbook.md")
-        self.assertIn("完整排查步骤", refs[0]["content"])
+        self.assertEqual(refs[0]["content"], "Redis 内存高")
 
-    def test_build_knowledge_refs_from_question_when_no_tool_call(self) -> None:
-        from unittest.mock import patch
-
-        with patch("app.services.diagnostics.evidence.search_with_memories") as search_mock, patch(
-            "app.services.diagnostics.evidence.read_doc"
-        ) as read_mock:
-            search_mock.return_value = [
-                {"name": "test-collector-offline.md", "snippet": "蓝鲸 COLLECTOR-OFFLINE-77", "score": 4.0}
-            ]
-            read_mock.return_value = "# 采集器离线\n\ndocker ps | grep aiops-collector"
-            refs = build_knowledge_refs(2, [], question="蓝鲸 COLLECTOR-OFFLINE-77")
-        self.assertEqual(refs[0]["name"], "test-collector-offline.md")
-        search_mock.assert_called_with("蓝鲸 COLLECTOR-OFFLINE-77", "2")
+    def test_build_knowledge_refs_only_uses_material_delivered_to_model(self) -> None:
+        # 没有工具返回、也没有 prepared_hits 时，不得凭问题重新检索出内容
+        self.assertEqual(build_knowledge_refs(2, [], question="蓝鲸 COLLECTOR-OFFLINE-77"), [])
+        refs = build_knowledge_refs(
+            2, [], question="蓝鲸 COLLECTOR-OFFLINE-77",
+            prepared_hits=[{"name": "actual.md", "snippet": "实际交给模型的片段", "score": 1}],
+        )
+        self.assertEqual(refs[0]["name"], "actual.md")
+        self.assertEqual(refs[0]["content"], "实际交给模型的片段")
 
     def test_build_evidence_from_data_analysis(self) -> None:
         items, steps = build_evidence_from_data_analysis({

@@ -37,9 +37,21 @@ const router = createRouter({
 // 路由守卫：未登录访问受保护页 → 跳登录
 router.beforeEach((to) => {
   const authed = !!localStorage.getItem('token')
-  if (!to.meta.public && !authed) return '/login'
+  if (!to.meta.public && !authed) return { path: '/login', query: { redirect: to.fullPath } }
   if (to.path === '/login' && authed) return '/systems'
   return true
+})
+
+// A tab may outlive the retained asset generation. Recover once per target;
+// never retry the operation that was displayed on the previous page.
+router.onError((error, to) => {
+  if (!/Failed to fetch dynamically imported module|Loading chunk|Importing a module script failed/i.test(String(error?.message || error))) return
+  const key = `ops:chunk-reload:${to?.fullPath || location.hash}`
+  const previous = Number(sessionStorage.getItem(key) || 0)
+  if (Date.now() - previous < 60000) return
+  sessionStorage.setItem(key, String(Date.now()))
+  if (to?.fullPath) history.replaceState(history.state, '', `${location.pathname}${location.search}#${to.fullPath}`)
+  location.reload()
 })
 
 export default router

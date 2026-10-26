@@ -4,13 +4,14 @@ from app.services.workflows.execution import verification_summary
 
 def test_recovered_message():
     text = verification_summary(True, "Spring Boot: HTTP 200")
-    assert "已恢复" in text
+    assert "探活检查通过" in text
+    assert "业务恢复仍需确认" in text
     assert "HTTP 200" in text
 
 
 def test_unrecovered_has_next_step():
     text = verification_summary(False, "Spring Boot: 连接被拒绝")
-    assert "未恢复" in text
+    assert "尚未确认服务恢复" in text
     assert "建议" in text
     assert "重新诊断" in text
 

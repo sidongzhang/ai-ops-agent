@@ -1,4 +1,5 @@
 """Workflow action execution helpers."""
+import asyncio
 import logging
 import shlex
 import socket
@@ -23,7 +24,7 @@ async def execute_workflow_action(state: dict, action: dict) -> str:
     if action_type in ("fetch_logs", "health_check"):
         return await _execute_diagnostic_action(state, action_type, action)
     if action_type in ("restart_container", "restart_systemd"):
-        return await _execute_restart_action(state, action)
+        raise RuntimeError('重启必须通过持久化审批执行器，禁止直接执行')
     if action_type == "run_redis_command":
         return await _execute_redis_command(state, action)
     return _format_manual_result(action)
@@ -33,9 +34,9 @@ def verification_summary(recovered: bool, verification: str) -> str:
     """把"执行后回查"整理成人话：区分「已恢复」与「执行完成但未恢复」，后者给下一步建议。"""
     detail = (verification or "").strip() or "（无回查详情）"
     if recovered:
-        return f"【执行验证】✅ 服务已恢复：{detail}"
+        return f"【执行验证】✅ 已登记服务的探活检查通过：{detail}。业务恢复仍需确认。"
     return (
-        f"【执行验证】⚠️ 执行已完成，但服务仍未恢复：{detail}\n"
+        f"【执行验证】⚠️ 执行已完成，尚未确认服务恢复：{detail}\n"
         "建议：转人工排查；或让 AI 重新诊断——根因可能不在这一个服务（可结合依赖拓扑看影响链）。"
     )
 
@@ -50,7 +51,9 @@ def verify_action_recovery(state: dict, action: dict) -> tuple[bool, str]:
     if not descriptor or not service_name:
         return False, "缺少服务信息，无法回查恢复状态。"
 
-    results = collect_health(descriptor)
+    # Probe only the approved target; unrelated slow dependencies do not delay its result.
+    selected = {**descriptor, "services": [s for s in descriptor.get("services", []) if s.get("name") == service_name]}
+    results = collect_health(selected)
     matched = [item for item in results if item.get("name") == service_name]
     if not matched:
         return False, f"回查失败：系统中未找到服务「{service_name}」。"
@@ -64,11 +67,18 @@ def verify_action_recovery(state: dict, action: dict) -> tuple[bool, str]:
 async def verify_action_recovery_async(state: dict, action: dict) -> tuple[bool, str]:
     """远程重启后的回查必须经过采集器，不能直连客户内网地址。"""
     if action.get("type") not in ("restart_container", "restart_systemd") or state.get("descriptor", {}).get("local"):
-        return verify_action_recovery(state, action)
+        return await asyncio.to_thread(verify_action_recovery, state, action)
 
     service_name = action.get("service", "").strip()
     with Session(engine) as session:
-        collector = select_online_collector(session, state["system_id"])
+        if state.get('collector_id') is not None:
+            from app.models.collectors import Collector
+            collector=session.get(Collector,state['collector_id'])
+            if not collector or collector.system_id!=state['system_id']:
+                return False,'原执行采集器不存在'
+            if manager.restart_capabilities.get(collector.id)!=state.get('collector_journal_id'):
+                return False,'原执行采集器的记录身份未确认'
+        else:collector = select_online_collector(session, state["system_id"])
     if not collector:
         return False, "远程系统没有采集器，无法回查恢复状态。"
     if not manager.is_connected(collector.id):
@@ -83,6 +93,25 @@ async def verify_action_recovery_async(state: dict, action: dict) -> tuple[bool,
     if item.get("ok"):
         return True, f"回查通过：{service_name} 当前正常，{item.get('detail', '')}"
     return False, f"回查未恢复：{service_name} 仍然异常，{item.get('detail', '')}"
+
+
+VERIFY_WAIT_SECONDS = 30
+VERIFY_INTERVAL_SECONDS = 2
+
+
+async def verify_prepared_recovery(state: dict, action: dict) -> tuple[bool, str]:
+    """Allow startup time; retry only read-only probes, never the restart."""
+    deadline = time.monotonic() + VERIFY_WAIT_SECONDS
+    while True:
+        try:
+            remaining = max(0.1, deadline - time.monotonic())
+            recovered, detail = await asyncio.wait_for(
+                verify_action_recovery_async(state, action), timeout=remaining)
+        except Exception:
+            recovered, detail = False, "健康回查不可用，业务恢复尚未确认。"
+        if recovered or time.monotonic() >= deadline:
+            return recovered, detail
+        await asyncio.sleep(min(VERIFY_INTERVAL_SECONDS, max(0, deadline - time.monotonic())))
 
 
 async def _execute_diagnostic_action(state: dict, action_type: str, action: dict) -> str:
@@ -139,35 +168,10 @@ async def _execute_restart_action(state: dict, action: dict) -> str:
     target = resolve_registered_restart_target(descriptor, action)
     if descriptor.get("local"):
         if target["target_type"] == "systemd":
-            return _exec_restart_systemd(target["unit"])
-        return _exec_restart_container(target["container"])
+            return await asyncio.to_thread(_exec_restart_systemd, target["unit"])
+        return await asyncio.to_thread(_exec_restart_container, target["container"])
 
-    with Session(engine) as session:
-        collector = select_online_collector(session, state["system_id"])
-    if not collector:
-        raise RuntimeError("该系统未安装采集器，无法执行远程重启")
-    if not manager.is_connected(collector.id):
-        raise RuntimeError("采集器当前离线，无法执行远程重启")
-
-    command_name = "restart_systemd" if target["target_type"] == "systemd" else "restart_container"
-    command_args = {"service": target["service"]}
-    command_args["unit" if target["target_type"] == "systemd" else "container"] = target[
-        "unit" if target["target_type"] == "systemd" else "container"
-    ]
-    command_result = await manager.send_command(
-        collector.id,
-        command_name,
-        command_args,
-    )
-    if not command_result.get("ok"):
-        raise RuntimeError(_extract_command_error(command_result))
-
-    payload = command_result.get("result", {})
-    target_resource = payload.get("target") if isinstance(payload, dict) else target.get("container", target.get("unit", ""))
-    duration_ms = payload.get("duration_ms") if isinstance(payload, dict) else None
-    duration_suffix = f"\n\n耗时：{duration_ms} ms" if duration_ms is not None else ""
-    label = "systemd 服务" if target["target_type"] == "systemd" else "容器"
-    return f"✅ {label} `{target_resource}` 已通过远程采集器成功重启。{duration_suffix}"
+    raise RuntimeError('远程重启只能通过持久化审批协议派发')
 
 
 async def _execute_redis_command(state: dict, action: dict) -> str:

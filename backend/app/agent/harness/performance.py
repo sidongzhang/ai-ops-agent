@@ -101,6 +101,9 @@ class Recorder:
                     if budget is not None:
                         previous=self.budgets.get(kind,{}).get('baseline',budget.used)
                         self.budgets[kind]={**self.budgets.get(kind,{}),**dict(used=budget.used,baseline=previous,attempt_used=max(0,budget.used-previous),limit=budget.limit,limit_scope='cumulative')}
+                        policy = getattr(budget, 'closeout', None)
+                        if policy:
+                            self.budgets[kind]['closeout'] = policy.snapshot()
         except Exception: self.gap('budget_snapshot_failed')
 
     def pi_snapshot(self, data, limits):

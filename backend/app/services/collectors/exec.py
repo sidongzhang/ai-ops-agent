@@ -38,6 +38,8 @@ async def execute_collector_command(
     if body.cmd not in ALLOWED_COLLECTOR_COMMANDS:
         allowed = ", ".join(sorted(ALLOWED_COLLECTOR_COMMANDS))
         raise ValueError(f"不支持的命令「{body.cmd}」，可用: {allowed}")
+    if body.cmd in {'restart_container','restart_systemd'}:
+        raise PermissionError('重启需先生成申请并审批，通用命令接口不再执行重启')
 
     require_system(session, system_id, org_id)
     if body.collector_id is not None:

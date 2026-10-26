@@ -60,6 +60,6 @@ def _workflows_query(session: Session, org_id: int, *, status: str | None = None
         query = query.where(ActionWorkflow.status == "pending")
     elif status == "processed":
         query = query.where(ActionWorkflow.status != "pending")
-    elif status in {"approved", "done", "rejected", "error"}:
+    elif status in {"approved", "done", "rejected", "error", "unknown", "expired", "invalidated", "unrecovered"}:
         query = query.where(ActionWorkflow.status == status)
     return query

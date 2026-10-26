@@ -17,14 +17,19 @@ class ConnectionManager:
         self._conns: dict[int, WebSocket] = {}           # collector_id → ws
         self._pending: dict[str, asyncio.Future] = {}    # request_id → future
         self._loop: asyncio.AbstractEventLoop | None = None
+        self.restart_capabilities = {}
+        self._command_collectors = {}
 
     async def connect(self, collector_id: int, ws: WebSocket) -> None:
         await ws.accept()
         self._loop = asyncio.get_running_loop()
         self._conns[collector_id] = ws
+        self.restart_capabilities.pop(collector_id,None)
 
-    def disconnect(self, collector_id: int) -> None:
+    def disconnect(self, collector_id: int, ws=None) -> None:
+        if ws is not None and self._conns.get(collector_id) is not ws:return
         self._conns.pop(collector_id, None)
+        self.restart_capabilities.pop(collector_id,None)
 
     def is_connected(self, collector_id: int) -> bool:
         return collector_id in self._conns
@@ -37,6 +42,8 @@ class ConnectionManager:
         timeout: float = 30.0,
     ) -> dict:
         loop = asyncio.get_running_loop()
+        if cmd in ('restart_container','restart_systemd'):
+            raise RuntimeError('重启必须先生成申请，不能通过通用命令接口执行')
         self._loop = loop
         ws = self._conns.get(collector_id)
         if not ws:
@@ -44,6 +51,7 @@ class ConnectionManager:
         request_id = str(uuid.uuid4())
         future: asyncio.Future = loop.create_future()
         self._pending[request_id] = future
+        self._command_collectors[request_id]=collector_id
         try:
             try:
                 await ws.send_json({"cmd": cmd, "args": args or {}, "request_id": request_id})
@@ -58,6 +66,7 @@ class ConnectionManager:
             raise RuntimeError(f"采集器 {collector_id} 命令超时（{timeout}s）")
         finally:
             self._pending.pop(request_id, None)
+            self._command_collectors.pop(request_id,None)
 
     def _require_active_loop(self) -> asyncio.AbstractEventLoop:
         loop = self._loop
@@ -88,10 +97,10 @@ class ConnectionManager:
                 raise RuntimeError("平台事件循环已重启，请等待采集器 WebSocket 重新连接后再试") from exc
             raise
 
-    def resolve(self, data: dict) -> None:
+    def resolve(self, data: dict, collector_id=None) -> None:
         """由 WS 接收循环调用，解析采集器返回的结果并唤醒等待的协程。"""
         rid = data.get("request_id")
-        if rid and rid in self._pending:
+        if rid and rid in self._pending and collector_id == self._command_collectors.get(rid):
             future = self._pending[rid]
             if not future.done():
                 future.set_result(data)

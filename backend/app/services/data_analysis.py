@@ -395,9 +395,9 @@ def _parse_date(value: Any) -> str:
     text_value = str(value or "").strip()
     lowered = text_value.lower()
     if not text_value or lowered in {"today", "今天", "今日"}:
-        return today.isoformat()
+        return date.today().isoformat()
     if lowered in {"yesterday", "昨天"}:
-        return (today - timedelta(days=1)).isoformat()
+        return (date.today() - timedelta(days=1)).isoformat()
     try:
         return datetime.fromisoformat(text_value).date().isoformat()
     except ValueError as exc:

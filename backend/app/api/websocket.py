@@ -42,10 +42,22 @@ async def collector_ws(
     try:
         while True:
             data = await websocket.receive_json()
-            manager.resolve(data)
+            if manager._conns.get(collector_id) is not websocket:
+                break
+            if data.get('kind')=='restart_hello':
+                identity=data.get('journal_id','')
+                if data.get('version')==1 and isinstance(identity,str) and len(identity)==32:
+                    manager.restart_capabilities[collector_id]=identity
+                    log.info('[restart] collector=%s durable protocol v1 ready',collector_id)
+                else:manager.restart_capabilities.pop(collector_id,None)
+            elif data.get('kind')=='restart_progress':
+                from ..services.workflows.reliable import observe_progress
+                try:observe_progress(collector_id,data)
+                except Exception:log.warning('重启进度暂未落库，等待后续只读核实')
+            manager.resolve(data,collector_id)
     except WebSocketDisconnect:
         log.info(f"[ws] 采集器 {collector_id} 断开连接")
     except Exception as e:
         log.warning(f"[ws] 采集器 {collector_id} 异常: {e}")
     finally:
-        manager.disconnect(collector_id)
+        manager.disconnect(collector_id,websocket)

@@ -72,6 +72,8 @@ def build_restart_capability(
     has_targets = any(item["restartable"] for item in restartable_services)
     execution_mode = "local" if system.local else "collector"
     enabled = has_targets and (system.local or collector_online)
+    durable_ready=bool(system.local or (collector and manager.restart_capabilities.get(collector.id)))
+    enabled=enabled and durable_ready
 
     reason = ""
     if not has_targets:
@@ -80,6 +82,8 @@ def build_restart_capability(
         reason = "该远程系统未安装采集器，无法执行重启"
     elif not system.local and not collector_online:
         reason = "采集器当前离线，无法执行远程重启"
+    elif not durable_ready:
+        reason = '采集器需升级并确认持久记录可用；只读监控可继续使用'
 
     return {
         "enabled": enabled,

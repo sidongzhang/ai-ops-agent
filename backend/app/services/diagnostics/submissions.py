@@ -1,7 +1,6 @@
 """Database uniqueness arbitrates retries across processes before budget admission."""
 import hashlib
 import json
-from sqlalchemy.exc import IntegrityError
 from app.models.submissions import DiagnosisSubmission
 
 

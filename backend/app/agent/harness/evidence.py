@@ -54,11 +54,28 @@ def evidence_available(tool_calls, *, tools=None) -> bool:
         and call.get('status') == 'success'
         and bool(str(call.get('output') or '').strip())
         and outcome_for_text(str(call['output']))[0] == 'success'
+        and _contains_observation(call)
         for call in tool_calls or [] if isinstance(call, dict)
     )
 
 
-def apply_evidence_guard(answer: str, tool_calls, *, enabled: bool = True):
+def _contains_observation(call):
+    """A successful empty metric lookup or missing log source is not a measurement.
+
+    An explicitly empty scoped business query remains a valid observation of
+    that query's empty result; it still cannot establish an unbounded conclusion.
+    """
+    text = str(call.get('output') or '')
+    if call.get('tool') in ('query_prometheus', 'query_prometheus_range') and re.search(r'查询[^\n]*无数据|无可用指标|未返回任何指标', text):
+        return False
+    if call.get('tool') in ('read_logs', 'search_logs', 'read_service_logs', 'search_service_logs') and re.search(r'未配置日志来源|未找到日志|日志来源未配置', text):
+        return False
+    if call.get('tool') == 'search_knowledge_base' and '知识库中暂无相关记录' in text:
+        return False
+    return True
+
+
+def apply_evidence_guard(answer: str, tool_calls, *, enabled: bool = True, now=None):
     """Annotate quantitative answers without evidence, without re-running the model.
 
     Unknown legacy result status stays unknown. Availability is not a claim-level
@@ -77,7 +94,7 @@ def apply_evidence_guard(answer: str, tool_calls, *, enabled: bool = True):
     meta['evidence_available'] = evidence_available(tool_calls, tools=required_tools)
     from .claims import check_claims
     try:
-        meta['claim_consistency'] = check_claims(text, tool_calls)
+        meta['claim_consistency'] = check_claims(text, tool_calls, now=now) if now is not None else check_claims(text, tool_calls)
     except Exception:
         # Verification is an observer; failure must not retry the model or fail a completed run.
         meta['flagged'] = True
@@ -86,6 +103,13 @@ def apply_evidence_guard(answer: str, tool_calls, *, enabled: bool = True):
         return text, meta
     meta['verification'] = 'bounded_checks_performed' if meta['claim_consistency']['checks'] else 'no_supported_claims'
     unresolved = [check for check in meta['claim_consistency']['checks'] if check['status'] != 'matches_tool_text']
+    # Probe counts/latency are quantitative too. Match those narrowly against
+    # their own fresh probe records instead of demanding an unrelated data tool.
+    if meta['has_claims'] and not meta['evidence_available']:
+        from .health_quantities import health_quantities_supported
+        if health_quantities_supported(text, tool_calls, meta['claim_consistency']['checks'], _QUANT, now=now):
+            meta['evidence_available'] = True
+            meta['evidence_scope'] = 'matched_health_quantities'
     if meta['has_claims'] and not meta['evidence_available']:
         meta['flagged'] = True
         availability_only = evidence_tools_used(tool_calls, tools=AVAILABILITY_TOOLS) and not any(

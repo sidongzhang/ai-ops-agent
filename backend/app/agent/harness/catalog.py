@@ -6,7 +6,7 @@ from typing import Callable
 
 from pydantic import ConfigDict, create_model
 
-EVIDENCE_TOOLS = frozenset(('list_services', 'check_service', 'check_container_state', 'read_logs', 'search_logs', 'query_prometheus', 'run_kafka_command', 'run_redis_command'))
+EVIDENCE_TOOLS = frozenset(('list_services', 'check_service', 'check_container_state', 'read_logs', 'search_logs', 'query_prometheus', 'run_kafka_command', 'run_redis_command', 'query_business_data', 'query_business_dataset'))
 TOOL_CLASSES = {
     **dict.fromkeys(('list_services', 'check_service', 'check_container_state', 'read_logs', 'search_logs'), 'health'),
     **dict.fromkeys(('query_prometheus', 'run_kafka_command', 'run_redis_command', 'investigate', 'consult_specialists', 'mcp_call'), 'metrics'),

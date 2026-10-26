@@ -1,7 +1,7 @@
 """Scoped chat CRUD; deletion purges content without refunding consumed budget."""
 from datetime import datetime,timezone
 from uuid import uuid4,uuid5,NAMESPACE_URL
-from sqlmodel import Session,select
+from sqlmodel import select
 from sqlalchemy import delete,update
 from app.models.chats import DiagnosisChat
 from app.models.diagnostics import DiagnosisReport
@@ -110,6 +110,21 @@ def delete_chat(session,system_id,org_id,chat_id):
     if chat.deleted:return {'deleted':0}
     rows=_reports(session,system_id,org_id,chat_id)
     if any(row.status=='running' for row in rows):raise ChatBusy('对话正在执行，请先停止并等待结束后删除')
+    # A repair report is terminal while its separately approved action may still
+    # run. Do not allow deletion to conceal an active action or leave an orphan
+    # pending approval executable after the source conversation is removed.
+    from app.models.workflows import ActionWorkflow
+    from app.services.workflows.conversation import recover_stale_execution
+    repairs = session.exec(select(ActionWorkflow).where(ActionWorkflow.org_id==org_id,
+        ActionWorkflow.system_id==system_id,ActionWorkflow.proposed_action['chat_id'].as_string()==chat_id)).all()
+    for workflow in repairs:
+        recover_stale_execution(session, workflow)
+        if workflow.status=='approved':raise ChatBusy('该对话的修复操作正在执行，请等待结果后删除')
+    for workflow in repairs:
+        if workflow.status=='pending':
+            workflow.status='invalidated';workflow.execution_result='源对话已删除，申请已作废，不会执行。'
+            workflow.updated_at=datetime.now(timezone.utc);session.add(workflow)
+
     ids=[r.id for r in rows]
     states=session.exec(select(DiagnosisRunState).where(DiagnosisRunState.report_id.in_(ids))).all() if ids else []
     run_ids=[s.run_id for s in states if s.run_id]

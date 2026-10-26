@@ -41,7 +41,9 @@ from connectors import get_connector  # noqa: E402
 from ops_policy import kafka_command_denied, redis_command_denied  # noqa: E402
 
 
-def _handle_command(cmd: str, args: dict, descriptor: dict) -> dict:
+def _handle_command(cmd: str, args: dict, descriptor: dict, *, authorized_restart=False) -> dict:
+    if cmd in ('restart_container','restart_systemd') and not authorized_restart:
+        return {'ok':False,'result':'重启只能通过持久化审批执行协议下发'}
     """在本地执行平台下发的命令，返回结果 dict。"""
     try:
         if cmd == "fetch_logs":
@@ -422,6 +424,8 @@ async def _ws_loop(ws_url: str, collector_key: str, get_descriptor: Callable[[],
     import websockets  # 运行时导入，采集器可选安装
 
     retry_delay = 5
+    from reliable_restart import RestartProtocol
+    protocol=RestartProtocol(collector_key)
     url = f"{ws_url}?key={collector_key}"
 
     while True:
@@ -429,6 +433,7 @@ async def _ws_loop(ws_url: str, collector_key: str, get_descriptor: Callable[[],
             async with websockets.connect(url, ping_interval=30, ping_timeout=10) as ws:
                 log.info(f"[ws] 已连接平台 {ws_url}")
                 retry_delay = 5  # 连接成功后重置退避
+                await ws.send(json.dumps(protocol.hello()))
                 async for raw in ws:
                     try:
                         data = json.loads(raw)
@@ -440,7 +445,9 @@ async def _ws_loop(ws_url: str, collector_key: str, get_descriptor: Callable[[],
                     request_id = data.get("request_id", "")
                     log.debug(f"[ws] 收到命令 cmd={cmd} args={args}")
 
-                    result = _handle_command(cmd, args, get_descriptor())
+                    if await protocol.handle(data,ws,get_descriptor,_handle_command):
+                        continue
+                    result = await asyncio.to_thread(_handle_command,cmd,args,get_descriptor())
                     await ws.send(json.dumps({**result, "request_id": request_id}))
 
         except Exception as e:

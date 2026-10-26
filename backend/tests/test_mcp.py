@@ -1,5 +1,4 @@
 """MCP 接入：配置解析、能力清单、以及针对本地演示 server 的真实 stdio 端到端。"""
-import pytest
 import json
 from pathlib import Path
 

@@ -15,5 +15,7 @@ ENV PLATFORM_URL=""
 ENV COLLECTOR_KEY=""
 ENV COLLECTOR_INTERVAL="30"
 ENV COLLECTOR_WS="true"
+ENV AIOPS_EXECUTION_STATE_DIR="/var/lib/aiops-executions"
+VOLUME ["/var/lib/aiops-executions"]
 
 CMD python collector/run.py

@@ -45,14 +45,12 @@ def _load_skills() -> tuple[dict, ...]:
 @lru_cache(maxsize=1)
 def _skill_embeddings() -> tuple[dict, ...] | None:
     """每个剧本的描述 + 触发词拼串预 embed（进程级缓存）。"""
-    import yaml
 
     skills = _load_skills()
     texts = []
     for skill in skills:
         trigger_text = ", ".join(skill["triggers"])
         texts.append(f"{skill['name']}。{skill['description']}。关键词: {trigger_text}")
-    from .knowledge.store import _embed
 
     vecs = _embed(texts)
     if not vecs or len(vecs) != len(skills):

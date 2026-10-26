@@ -10,7 +10,7 @@ from sqlmodel import Session
 from app.core.security import encrypt_sensitive_fields
 from app.models.auth import User
 from app.models.systems import MonitoredSystem, Service
-from app.repositories.systems import get_service_for_system
+from app.repositories.systems import get_service_for_system, list_services_for_system
 from app.schemas import (
     RestartExecuteOut,
     ServiceIn,
@@ -24,7 +24,6 @@ from app.services.realtime.websocket import manager
 from app.services.systems.access import get_primary_collector, require_system
 from app.services.systems.restart import (
     has_restart_permission,
-    resolve_registered_restart_target,
 )
 from app.services.systems.views import service_out
 
@@ -250,49 +249,20 @@ async def execute_registered_service_restart(
     *,
     actor_id: str = "",
 ) -> RestartExecuteOut:
-    from app.services.workflows.execution import execute_workflow_action
-
-    system = require_system(session, system_id, org_id)
-    if not has_restart_permission(current_user, system):
-        raise PermissionError("当前用户没有该系统的重启权限")
-
-    services = list_services_for_system(session, system.id)
-    descriptor = system_to_descriptor(system, [service for service in services if service.enabled])
-    service = next((item for item in descriptor.get("services", []) if item.get("name") == service_name), None)
-    if not service:
-        raise LookupError("服务不存在，或尚未启用监控")
-
-    action_type = "restart_systemd" if service.get("systemd_unit") else "restart_container"
-    action = {
-        "type": action_type,
-        "service": service_name,
-        "args": {
-            "unit": str(service.get("systemd_unit", "") or ""),
-            "container": str(service.get("container", "") or ""),
-        },
-    }
-    target = resolve_registered_restart_target(descriptor, action)
-    detail = await execute_workflow_action(
-        {"system_id": system.id, "descriptor": descriptor},
-        action,
-    )
-    record_audit_event(
-        session,
-        org_id=org_id,
-        system_id=system.id,
-        event_type="service.restart_executed",
-        actor_type="user",
-        actor_id=actor_id,
-        target_type="service",
-        target_id=service_name,
-        input={"action": action},
-        output={"detail": detail},
-    )
-    session.commit()
-    return RestartExecuteOut(
-        ok=True,
-        service=service_name,
-        target_type=target["target_type"],
-        target_resource=target.get("container", "") or target.get("unit", ""),
-        detail=detail,
-    )
+    # This endpoint now creates an approval request; it never executes a restart.
+    from app.services.workflows.conversation import prepare_repair,repair_intent
+    from app.services.workflows.service import get_workflow
+    system=require_system(session,system_id,org_id)
+    if not has_restart_permission(current_user,system):
+        raise PermissionError('当前用户没有该系统的重启权限')
+    matches=[s for s in list_services_for_system(session,system_id) if s.enabled and s.name==service_name]
+    if len(matches)!=1:raise LookupError('服务不存在或对象不唯一')
+    question='申请重启 '+service_name
+    if repair_intent(question)!=('restart',service_name):raise ValueError('服务名称无法安全匹配重启申请，请使用明确的单一服务名称')
+    proposal=prepare_repair(session,system,question,actor_id=str(current_user.id))
+    repair=(proposal.business_context or {}).get('repair_request') or {}
+    wid=repair.get('workflow_id')
+    if not wid:raise ValueError(proposal.answer)
+    workflow=get_workflow(session,system_id,wid,org_id)
+    return RestartExecuteOut(ok=True,service=service_name,target_type=workflow.proposed_action['type'],
+        target_resource=workflow.target_resource,detail='已生成重启申请，批准前不会执行',workflow_id=wid)

@@ -2,7 +2,6 @@
 
 用临时 SQLite（经 set_session_factory / 直接注入 session）覆盖，不碰开发库。
 """
-import pytest
 import json
 import tempfile
 import threading
@@ -15,7 +14,6 @@ from sqlmodel import Session, SQLModel, create_engine, select
 from app.core.config import settings
 from app.models.auth import Org
 from app.models.diagnostics import DiagnosisReport
-from app.models.run_state import DiagnosisRunState
 from app.models.systems import MonitoredSystem
 from app.models.usage import DiagnosisUsageLedger
 from app.services.diagnostics import cancel_bus, usage

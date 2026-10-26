@@ -88,9 +88,9 @@ async function restartService(service) {
   const target = system.value?.restart_capability?.services?.find((item) => item.name === service.name)
   const targetText = target?.container || target?.systemd_unit || service.name
   Modal.confirm({
-    title: `确认重启「${service.name}」？`,
-    content: `平台将对 ${targetText} 执行受控重启。这个操作会短暂中断该服务。`,
-    okText: '确认重启',
+    title: `申请重启「${service.name}」？`,
+    content: `为 ${targetText} 生成重启申请；本次不会执行，仍须授权账号审批。`,
+    okText: '生成申请',
     cancelText: '取消',
     okButtonProps: { danger: true },
     async onOk() {
@@ -99,10 +99,11 @@ async function restartService(service) {
         const { data } = await api.post(`/systems/${props.id}/services/restart`, {
           service: service.name,
         })
-        message.success(data?.detail || `服务「${service.name}」已执行重启`)
+        message.success(data?.detail || `已生成重启申请`)
+        if (data.workflow_id) await router.push(`/approvals?system=${props.id}&workflow=${data.workflow_id}`)
         await Promise.all([loadSystem(), runHealth(), loadSystemAudit()])
       } catch (error) {
-        message.error(error?.response?.data?.detail || '重启失败')
+        message.error(error?.response?.data?.detail || '重启申请失败')
         throw error
       } finally {
         serviceActionLoading.value.restart = null
@@ -653,6 +654,9 @@ onMounted(() => {
           <div ref="servicesSectionRef">
           <a-card class="panel-card config-section-card" title="接入服务">
             <ServicesConfigCard
+              :system-id="props.id"
+              :can-manage-target="!!system.restart_policy?.can_manage"
+              @target-updated="loadSystem"
               :services="system.services"
               :service-colors="SERVICE_COLORS"
               :restart-capability="system.restart_capability"

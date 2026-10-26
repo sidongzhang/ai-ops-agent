@@ -53,7 +53,18 @@ class Settings(BaseSettings):
         env_file=os.path.join(_REPO_ROOT, '.env'),
         env_file_encoding='utf-8',
         extra='ignore',
+        hide_input_in_errors=True,
     )
+
+    def __repr_args__(self):
+        # Pytest, tracebacks and structured logs may repr a settings instance.
+        # Preserve normal attribute types; redact only incidental display.
+        sensitive = {'database_url', 'celery_broker_url', 'celery_result_backend', 'mcp_servers', 'metrics_token'}
+        for name, value in super().__repr_args__():
+            label = str(name or '')
+            hidden = label in sensitive or label.endswith(('_key', '_url')) or any(
+                marker in label for marker in ('secret', 'password', 'verification_token', 'encrypt_key'))
+            yield name, '<redacted>' if hidden else value
 
     # 运行环境：dev / production。production 下安全配置缺失时拒绝启动（fail-fast）。
     environment: str = "dev"
@@ -119,6 +130,7 @@ class Settings(BaseSettings):
     diagnosis_request_limit: int = 12        # 模型请求轮数
     diagnosis_tool_calls_limit: int = 24     # 工具调用次数
     diagnosis_token_limit: int = 100000      # 累计 token（含每轮重复计入的上下文）
+    diagnosis_budget_closeout: bool = True  # 在既有硬上限内提前停止新增取证并尝试收尾
     diagnosis_stop_wait_seconds: float = Field(default=20.0, ge=0, le=120)
 
     # 日志级别：DEBUG / INFO / WARNING / ERROR

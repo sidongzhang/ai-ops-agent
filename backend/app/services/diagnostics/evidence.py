@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.agent.diagnostics.knowledge.store import read_doc, search_with_memories
 
 TOOL_LABELS = {
     "check_service": "健康检查",
@@ -144,48 +143,7 @@ def build_evidence_from_data_analysis(evidence: dict | None) -> tuple[list[dict]
     return items, steps
 
 
-def build_knowledge_refs(
-    system_id: str | int,
-    tool_calls: list[dict],
-    *,
-    question: str = "",
-    max_doc_chars: int = 6000,
-) -> list[dict]:
-    """Collect knowledge-base documents referenced during diagnosis."""
-    refs: list[dict] = []
-    seen: set[str] = set()
-
-    def add_hits(hits: list[dict]) -> None:
-        for hit in hits:
-            name = hit.get("name") or ""
-            if not name or name in seen:
-                continue
-            seen.add(name)
-            content = read_doc(str(system_id), name) or hit.get("snippet", "")
-            truncated = False
-            if len(content) > max_doc_chars:
-                content = content[:max_doc_chars].rstrip() + "\n\n…（后文已截断）"
-                truncated = True
-            refs.append(
-                {
-                    "name": name,
-                    "snippet": hit.get("snippet", ""),
-                    "score": hit.get("score"),
-                    "content": content,
-                    "truncated": truncated,
-                }
-            )
-
-    for call in tool_calls:
-        if call.get("tool") != "search_knowledge_base":
-            continue
-        payload = call.get("input") or {}
-        query = payload.get("query") if isinstance(payload, dict) else ""
-        if not query:
-            continue
-        add_hits(search_with_memories(query, str(system_id)))
-
-    if question:
-        add_hits(search_with_memories(question, str(system_id)))
-
-    return refs
+def build_knowledge_refs(system_id,tool_calls,*,question='',max_doc_chars=6000,prepared_hits=()):
+    """Compatibility adapter: only material already returned, never a new search."""
+    from app.agent.harness.preparation_references import references
+    return references(prepared_hits,tool_calls,max_chars=max_doc_chars)

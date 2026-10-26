@@ -48,6 +48,10 @@ class ModelRequestGuard(AbstractCapability):
         try:
             self.budget.admit()
             if rec: rec.update(span,admitted=True)
+            policy = getattr(self.budget, 'closeout', None)
+            if policy and policy.update(self.budget, ctx.usage):
+                request_context = policy.prepare(request_context)
+                if rec: rec.update(span, budget_closeout=True)
             return await handler(request_context)
         except BaseException as exc:
             status='cancelled' if type(exc).__name__ in ('RunCancelled','CancelledError') else 'failed'

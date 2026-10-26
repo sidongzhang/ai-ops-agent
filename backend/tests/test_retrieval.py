@@ -5,7 +5,6 @@
   • store.search_knowledge_hits 的集成用例用 monkeypatch 注入两路召回结果。
 """
 from collections import Counter
-from unittest import mock
 
 import pytest
 

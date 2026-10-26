@@ -16,7 +16,6 @@ from app.models.messages import SystemMessage
 from app.models.systems import MonitoredSystem
 from app.services.audit import record_audit_event
 from app.services.descriptors.container_state import inspect_container, state_signature
-from app.services.messages import create_alert_message
 from app.services.notifications.alerts import (
     configured_notification_channels,
     send_alert_channel_with_retry,
@@ -77,11 +76,6 @@ def _oom_remedy(service: str, state: dict) -> str:
 
 def _alert_oom(session: Session, system: MonitoredSystem, findings: dict, new_oom: list[str]) -> None:
     services = "、".join(new_oom)
-    detail = "\n".join(
-        f"- {name}: OOMKilled={'true' if findings[name]['oom_killed'] else 'false'}, "
-        f"ExitCode={findings[name]['exit_code']}, 状态={findings[name]['status']}"
-        for name in new_oom
-    )
     message = SystemMessage(
         org_id=system.org_id,
         system_id=system.id,
@@ -89,7 +83,7 @@ def _alert_oom(session: Session, system: MonitoredSystem, findings: dict, new_oo
         severity="error",
         title=f"系统「{system.name}」检测到容器异常退出",
         summary=f"容器级故障：{services}（OOMKilled / 非零退出）",
-        content=f"平台容器巡检发现以下服务容器异常：\n" + "\n".join(
+        content="平台容器巡检发现以下服务容器异常：\n" + "\n".join(
             f"{name}: {state_signature(findings[name])}" for name in new_oom
         ),
         diagnosis=(

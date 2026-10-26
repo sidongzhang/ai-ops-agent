@@ -1,6 +1,7 @@
 {
+  "metric_version": "legacy-v1",
   "ablation": "full",
-  "_comment": "冒烟门禁：不依赖 Docker/LLM，用 mock Agent(--dry-run) 保证「数据集→消融→工具轨迹→打分→报告→门禁」整条链路可用；指标下滑通常意味着脚手架回归。",
+  "_comment": "旧版启发式规则门禁，不代表诊断正确率；参考答案待逐例核实。 冒烟门禁：不依赖 Docker/LLM，用 mock Agent(--dry-run) 保证「数据集→消融→工具轨迹→打分→报告→门禁」整条链路可用；指标下滑通常意味着脚手架回归。",
   "min": {
     "task_success_rate": 80,
     "rca_accuracy": 0.8,

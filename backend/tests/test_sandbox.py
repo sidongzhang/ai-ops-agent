@@ -1,5 +1,19 @@
+import pytest
+
 """Python 沙箱：执行、产物收集、输入注入、超时与错误处理。"""
 from app.services.diagnostics.sandbox import run_python
+
+
+@pytest.fixture(autouse=True)
+def _force_local_sandbox(monkeypatch):
+    """这些用例验证本地执行语义；容器路径由 test_sandbox_chart 的专门用例覆盖。
+
+    .env 里若配置了 SANDBOX_CONTAINER_IMAGE，测试会依赖 docker daemon，
+    在未启动 colima 的机器上会假失败。
+    """
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "sandbox_container_image", "")
 
 
 def test_captures_output_and_output_files():

@@ -1,16 +1,22 @@
 <script setup>
 import { computed, ref } from 'vue'
+import RestartTargetModal from './RestartTargetModal.vue'
 
 const props = defineProps({
+  systemId: [Number, String],
+  canManageTarget: Boolean,
   services: { type: Array, default: () => [] },
   serviceColors: { type: Object, required: true },
   restartCapability: { type: Object, default: () => ({}) },
   actionLoading: { type: Object, default: () => ({}) },
 })
 
-const emit = defineEmits(['add-service', 'delete-service', 'test-service', 'enable-service', 'enable-unavailable-service', 'restart-service'])
+const emit = defineEmits(['add-service', 'delete-service', 'test-service', 'enable-service', 'enable-unavailable-service', 'restart-service', 'target-updated'])
 
 const sectionOpen = ref([])
+const editingTarget=ref(null)
+const targetOpen=ref(false)
+function configureTarget(service){editingTarget.value=service;targetOpen.value=true}
 
 const enabledCount = computed(() => props.services.filter((service) => service.enabled).length)
 
@@ -81,6 +87,7 @@ function restartHint(service) {
 
 <template>
   <div class="subsection">
+    <RestartTargetModal v-model:open="targetOpen" :system-id="systemId" :service="editingTarget" @saved="emit('target-updated')" />
     <a-collapse v-model:activeKey="sectionOpen" ghost expand-icon-position="start" class="subsection-collapse">
       <a-collapse-panel key="main">
         <template #header>
@@ -132,6 +139,7 @@ function restartHint(service) {
                   仍启用监控
                 </a-button>
               </a-popconfirm>
+              <a-button v-if="canManageTarget" size="small" @click="configureTarget(service)">重启配置</a-button>
               <a-tooltip v-if="service.enabled" :title="restartHint(service)">
                 <a-button
                   size="small"
@@ -139,7 +147,7 @@ function restartHint(service) {
                   :loading="actionLoading.restart === service.id"
                   @click="emit('restart-service', service)"
                 >
-                  重启
+                  申请重启
                 </a-button>
               </a-tooltip>
               <a-popconfirm title="确认删除这个服务吗？" ok-text="删除" ok-type="danger"

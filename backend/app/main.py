@@ -52,7 +52,6 @@ def _install_shutdown_signal_handlers() -> None:
 
     做法：先调用 uvicorn 原有 handler，再同步触发取消与有界清理。
     """
-    from .services.diagnostics import cancel_bus
 
     def _make_handler(previous):
         def _handler(signum, frame):
@@ -134,6 +133,13 @@ async def lifespan(app: FastAPI):
                 log.warning("[diagnosis-outbox] reconcile error: %s", type(exc).__name__)
             await asyncio.sleep(2)
     dispatcher = asyncio.create_task(dispatch_diagnoses())
+    async def reconcile_restarts():
+        from .services.workflows.reliable import reconcile
+        while True:
+            try:await reconcile()
+            except Exception:log.warning('[restart] 执行记录暂不可用，暂停派发')
+            await asyncio.sleep(2)
+    restart_dispatcher=asyncio.create_task(reconcile_restarts())
     async def reap_periodically():
         while True:
             await asyncio.sleep(30)
@@ -152,6 +158,8 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        restart_dispatcher.cancel()
+        with suppress(asyncio.CancelledError):await restart_dispatcher
         dispatcher.cancel()
         with suppress(asyncio.CancelledError):
             await dispatcher

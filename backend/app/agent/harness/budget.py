@@ -21,10 +21,11 @@ class AdmissionBudget:
 class RequestBudget(AdmissionBudget):
     error_message = '诊断模型请求预算已用完，不启动下一次请求'
 
-    def __init__(self, limit, used=0, *, reported_requests_offset=0, tool_budget=None):
+    def __init__(self, limit, used=0, *, reported_requests_offset=0, tool_budget=None, closeout=None):
         super().__init__(limit, used)
         self.reported_requests_offset=reported_requests_offset
         self.tool_budget=tool_budget
+        self.closeout=closeout
 
 
 class ToolBudget(AdmissionBudget):

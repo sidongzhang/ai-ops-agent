@@ -131,6 +131,8 @@ def build_collector_bundle(
     files = (
         "collector/run.py",
         "collector/ws_client.py",
+        "collector/reliable_restart.py",
+        "shared/restart_journal.py",
         "collector/requirements.txt",
         "collector/Dockerfile",
         "collector/README.md",
@@ -206,6 +208,10 @@ def build_collector_bundle(
             "2. sh run_collector.sh\n\n"
             "【Docker】\n"
             "见 collector/README.md\n\n"
+            "【升级与执行记录】\n"
+            "升级须复用原 COLLECTOR_KEY 和原 AIOPS_EXECUTION_STATE_DIR（默认用户目录）。\n"
+            "Docker 须复用原持久数据卷。记录身份丢失时无法确认旧操作，不可自动重发。\n"
+            "新版本记录不可写时禁止重启，旧版本仅保留只读；重启均需平台审批。\n\n"
             "服务地址必须能从采集器所在网络访问；127.0.0.1 指采集器所在主机，不是平台主机。\n",
         )
     return output.getvalue()

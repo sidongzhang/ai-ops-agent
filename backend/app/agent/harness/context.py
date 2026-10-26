@@ -9,6 +9,9 @@ def build_system_prompt(deps, *, allowed_tools=None) -> str:
     外部字段显式编码为参考数据，不提升为指令或权限。稳定内容尽量
     保持共同前缀；是否命中缓存及实际成本仍取决于 provider。
     """
+    if getattr(deps, 'followup_profile', None):
+        from .repair_followup import prompt
+        return prompt(deps)
     if allowed_tools is None:
         allowed_tools = getattr(deps, 'allowed_tools', None)
     base = build_prompt(deps.descriptor)
@@ -47,7 +50,7 @@ def build_system_prompt(deps, *, allowed_tools=None) -> str:
             "取到 0 条时要明确说明「该时间段内确实没有记录」，而不是「无法确认」。\n"
             "⚠️ 用户要求「明细 / 详情 / 详细信息 / 列出 / 都有哪些」时，"
             "必须把查询返回的记录**逐条列出关键字段**（Markdown 表格，最多 20 行）"
-            "放在「关键证据」里；不要只回答总数或 ID 区间、再让用户去指定条件重查——"
+            "放在回答的相关位置；不要只回答总数或 ID 区间、再让用户去指定条件重查——"
             "你已经查到了就直接给出。\n"
             "⚠️ 表格要**窄而清爽**：只保留 5~6 个关键列（如 task_id、search_type、"
             "analysis_status、切割完成/需、create_time），列名用简短中文；"

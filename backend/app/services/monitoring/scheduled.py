@@ -5,7 +5,6 @@ from datetime import datetime, timezone
 
 from sqlmodel import Session, select
 
-from app.core.config import settings
 from app.core.database import engine
 from app.models.collectors import Collector
 from app.models.systems import MonitoredSystem, Service

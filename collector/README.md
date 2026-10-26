@@ -31,6 +31,7 @@
    ```bash
    docker build -f collector/Dockerfile -t aiops-collector:local .
    docker run -d --restart=unless-stopped \
+     -v aiops-collector-state:/var/lib/aiops-executions \
      -e PLATFORM_URL=https://platform.example.com \
      -e COLLECTOR_KEY=xxxx \
      --name aiops-collector aiops-collector:local
@@ -69,6 +70,23 @@ POST /systems/{id}/collector/exec
 
 **如果 `websockets` 包未安装**：下行通道跳过，上行轮询照常工作。
 **`COLLECTOR_WS=false`**：手动禁用下行通道。
+
+## 受审批的可靠重启（0.3.0）
+
+所有平台重启入口先生成申请，再由有权限的 OPS 账号批准。通用命令
+接口不再接受直接重启。旧采集器仍能只读监控，但须升级后才能执行重启。
+
+执行记录使用本地 SQLite，执行前后持久落盘。Python 默认目录为
+`~/.local/share/aiops/executions/`；可用 `AIOPS_EXECUTION_STATE_DIR` 指定持久目录。
+同一密钥对应独立记录身份；升级必须复用原目录和原密钥，不要删除目录后
+当作原执行方继续使用。Docker 必须复用同名数据卷，不可将记录仅放在容器可写层。
+本机一键启动使用 `.dev-stack/executions/`；重新安装或迁移前备份该目录。
+
+记录写入失败时拒绝新的重启，保留可用的只读能力。相同操作编号只查询
+已有状态，不再次执行；断线重连核对结果，不重发重启。批准后须在2分钟
+内开始发送，过期命令不执行。已结束记录保留90天，未知记录不自动删除。
+本地记录丢失、执行中崩溃或无法核实时必须保留未知，不以服务探活正常
+推定原命令执行成功。平台和采集器所在主机须保持时钟同步。
 
 ## 依赖
 

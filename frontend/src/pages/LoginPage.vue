@@ -1,6 +1,6 @@
 <script setup>
 import { reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRouter, useRoute } from 'vue-router'
 import { message } from 'ant-design-vue'
 import { useAuthStore } from '../stores/auth'
 import { useThemeStore, THEMES } from '../stores/theme'
@@ -8,6 +8,11 @@ import { useThemeStore, THEMES } from '../stores/theme'
 const auth = useAuthStore()
 const themeStore = useThemeStore()
 const router = useRouter()
+const route = useRoute()
+function destination() {
+  const path = route.query.redirect
+  return typeof path === 'string' && path.startsWith('/') && !path.startsWith('//') && !path.startsWith('/login') ? path : '/systems'
+}
 const tab = ref('login')
 const loading = ref(false)
 
@@ -19,7 +24,7 @@ async function doLogin() {
   loading.value = true
   try {
     await auth.login(loginForm.email, loginForm.password)
-    router.push('/systems')
+    router.push(destination())
   } catch (e) {
     message.error(e?.response?.data?.detail || '登录失败')
   } finally {
@@ -33,7 +38,7 @@ async function doRegister() {
   loading.value = true
   try {
     await auth.register(regForm.email, regForm.password, regForm.orgName)
-    router.push('/systems')
+    router.push(destination())
   } catch (e) {
     message.error(e?.response?.data?.detail || '注册失败')
   } finally {

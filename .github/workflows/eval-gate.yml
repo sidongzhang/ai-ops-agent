@@ -1,8 +1,8 @@
 name: eval-gate
 
 # 评测门禁（冒烟）：不依赖 Docker / LLM，验证「数据集 → 消融 → 工具轨迹 → 打分 → 报告 → 门禁」整条链路，
-# 并在指标低于阈值时失败，避免改动提示词/工具/评测脚手架后无声回归。
-# 真实质量门禁（需 Docker + LLM）建议单独跑：bash scripts/eval-gate.sh --full
+# legacy-v1 模拟规则门禁仅检验脚手架；quality-v2 只做格式/口径检查，不代表模型质量。
+# --full 另需明确授权（Docker + LLM），其旧版启发式阈值不是诊断正确率。
 
 on:
   push:
@@ -30,14 +30,19 @@ jobs:
       - name: Sync dependencies (backend/.venv, incl. dev)
         run: uv sync --directory backend --frozen
 
-      # 后端单测/集成测试（328 项）：全部用 sqlite 或纯函数，不依赖 Postgres/Redis，
+      # 后端单测/集成测试使用隔离依赖，
       # 因此 CI 里可直接跑（conftest 会把仓库根加入 sys.path，collector 等包可导入）。
       - name: Backend tests
         run: |
           cd backend
           .venv/bin/python -m pytest tests -q
 
-      - name: Run eval gate (smoke)
+      - name: Lint (ruff)
+        run: |
+          cd backend
+          .venv/bin/ruff check app tests
+
+      - name: Validate quality-v2 and legacy-v1 mock smoke (not model quality)
         run: bash scripts/eval-gate.sh
 
       - name: Upload eval report

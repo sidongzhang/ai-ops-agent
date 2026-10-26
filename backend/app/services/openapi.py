@@ -143,9 +143,13 @@ def submit_open_message(
     message_type: str = "message",
     enqueue_processing: bool = True,
     related_extra: dict | None = None,
+    receipt_id: str | None = None,
 ) -> SystemMessage:
     existing = find_message_by_request_id(session, system.id, body.request_id)
     if existing:
+        if receipt_id:
+            from .production_receipts import bind
+            bind(session, receipt_id, existing)
         record_audit_event(
             session,
             org_id=system.org_id,
@@ -191,6 +195,9 @@ def submit_open_message(
     token.last_used_at = datetime.now(timezone.utc)
     session.add(message)
     session.add(token)
+    if receipt_id:
+        from .production_receipts import bind
+        bind(session, receipt_id, message)
     session.commit()
     session.refresh(message)
     record_audit_event(
@@ -227,6 +234,10 @@ def submit_open_production_report(
     *,
     message_type: str,
 ) -> SystemMessage:
+    from .production_receipts import claim
+    receipt_id, existing = claim(session, system, body, message_type)
+    if existing:
+        return existing
     report_name = {
         "daily_report": "生产日报",
         "weekly_report": "生产周报",
@@ -257,6 +268,7 @@ def submit_open_production_report(
             context={**body.context, "period": body.period},
         ),
         message_type=message_type,
+        receipt_id=receipt_id,
         related_extra={
             "processing_kind": "production_report",
             "notify_after_processing": True,

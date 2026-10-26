@@ -13,7 +13,6 @@ from sqlmodel import Session, select
 from ..models.diagnostics import DiagnosisReport
 from ..models.improvements import (
     SOURCE_FAILED,
-    SOURCE_FEEDBACK_DOWN,
     STATUS_APPROVED,
     STATUS_PENDING,
     STATUS_REJECTED,

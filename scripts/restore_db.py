@@ -21,6 +21,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from sqlalchemy import text
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 for _p in (REPO_ROOT, REPO_ROOT / "backend"):
     if str(_p) not in sys.path:
@@ -107,7 +109,8 @@ def _reset_sequences(conn, tables: list[str]) -> None:
                     ),
                     {"seq": sequence},
                 )
-        except Exception:  # noqa: BLE001 - 单表序列修复失败不影响已恢复的数据
+        except Exception as exc:  # noqa: BLE001 - 单表序列修复失败不影响已恢复的数据
+            print(f"[restore] 重置序列失败 {table}: {exc}", file=sys.stderr)
             continue
 
 

@@ -13,7 +13,6 @@
 """
 import json
 import logging
-from datetime import datetime, timezone
 
 from sqlmodel import Session, select
 
@@ -109,7 +108,7 @@ def _build_resume_note(source: DiagnosisReport, stale: list[dict]) -> str:
             lines.append(f"  - {item['tool']}（约 {item['age_minutes']:.0f} 分钟前）")
         lines.append("其余较新的证据可直接复用，避免重复调用。")
     lines.append("")
-    lines.append("请给出**最终结论**（结论/影响/关键证据/建议）。")
+    lines.append("请自然地给出最终回答，先说明判断，再补充必要的发现和建议；重要风险与不确定性不可省略，不必套用固定栏目。")
     return "\n".join(lines)
 
 

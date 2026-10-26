@@ -35,6 +35,11 @@ def bind_tool(spec):
     return wrapper
 
 
+async def prepare_allowed_tool(ctx, definition):
+    allowed = getattr(ctx.deps, 'allowed_tools', None)
+    return definition if allowed is None or definition.name in allowed else None
+
+
 def register_tools(agent: Agent, *, evidence_only: bool = False) -> Agent:
     from .tools import AgentDeps, build_system_prompt
 
@@ -45,5 +50,5 @@ def register_tools(agent: Agent, *, evidence_only: bool = False) -> Agent:
     for spec in tool_catalog():
         if evidence_only and not spec.evidence_only:
             continue
-        agent.tool(bind_tool(spec))
+        agent.tool(bind_tool(spec), prepare=prepare_allowed_tool)
     return agent

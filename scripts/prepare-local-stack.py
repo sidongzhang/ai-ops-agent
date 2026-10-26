@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Refresh the local stack's locked dependencies, static UI and pre-migration backup."""
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -14,6 +15,30 @@ STATE = ROOT / '.dev-stack'
 
 def run(command, cwd=ROOT):
     subprocess.run(command, cwd=cwd, check=True)
+
+
+def preserve_previous_assets(staging, target):
+    """Keep one prior asset generation for tabs opened before deployment."""
+    staging,target=Path(staging),Path(target)
+    current=sorted(str(p.relative_to(staging)) for p in (staging/'assets').rglob('*') if p.is_file())
+    history=target/'asset-generations.json'
+    previous=[]
+    try:
+        generations=json.loads(history.read_text())
+        previous=generations[0] if isinstance(generations,list) and generations else []
+    except (OSError,ValueError,IndexError):
+        previous=sorted(str(p.relative_to(target)) for p in (target/'assets').rglob('*') if p.is_file())
+    kept=[]
+    for name in previous:
+        if not isinstance(name,str):continue
+        path=Path(name)
+        if path.is_absolute() or '..' in path.parts or not path.parts or path.parts[0]!='assets':continue
+        source=target/path;destination=staging/path
+        if source.is_file():
+            if not destination.exists():
+                destination.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(source,destination)
+            kept.append(name)
+    (staging/'asset-generations.json').write_text(json.dumps([current,kept],ensure_ascii=False))
 
 
 def main():
@@ -45,6 +70,7 @@ def main():
             run(['npm', 'run', 'build', '--', '--outDir', str(staging)], frontend)
             if not (staging/'index.html').exists():
                 raise RuntimeError('Build did not produce index.html')
+            preserve_previous_assets(staging,target)
             previous = STATE/('frontend-previous-'+datetime.now().strftime('%Y%m%d-%H%M%S'))
             if target.exists(): target.rename(previous)
             try: staging.rename(target)

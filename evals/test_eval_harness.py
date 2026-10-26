@@ -335,7 +335,10 @@ def test_build_prompt_accepts_fixture_descriptors():
         assert descriptor["name"] in prompt
         for service in descriptor["services"]:
             assert service["name"] in prompt
-        assert "输出格式" in prompt
+        # The product now uses natural answers rather than a fixed output template.
+        # Keep checking the contract that matters, including uncertainty disclosure.
+        assert "回答风格" in prompt
+        assert "证据不足" in prompt and "不截断" in prompt
 
 
 # ── remote_command 适配器 ─────────────────────────────────────────────────

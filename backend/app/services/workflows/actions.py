@@ -130,8 +130,8 @@ def normalize_action(action: dict | None, *, descriptor: dict | None = None) -> 
     raw["type"] = spec.action_type
     raw.setdefault("description", spec.description)
     raw["catalog"] = action_spec_to_dict(spec)
-    raw["risk"] = spec.risk
+    raw["risk"] = "high" if (raw.get("execution_policy") or {}).get("prepared") else spec.risk
     raw["approval_required"] = spec.approval_required
-    raw["verification"] = spec.verification
+    raw.setdefault("verification", spec.verification)
     raw["display_name"] = spec.label
     return raw

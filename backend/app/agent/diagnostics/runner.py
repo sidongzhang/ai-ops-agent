@@ -1,7 +1,6 @@
 """Diagnosis entrypoint."""
 import json
 import logging
-import re
 import time
 from datetime import datetime, timezone
 from typing import Callable
@@ -123,6 +122,7 @@ def diagnose_with_details(
     clock_hint: str = "",
     tool_audit_sink=None,
     runtime_scope=None,
+    followup_profile=None,
     interaction_kind="diagnosis",
     chat_context=None,
 ) -> DiagnosisRun:
@@ -148,7 +148,7 @@ def diagnose_with_details(
             input=question,
         )
 
-    from ..harness.chat_profile import CHAT_RULES,chat_prompt
+    from ..harness.chat_profile import chat_prompt
     chat_only=interaction_kind=='chat'
     active_agent=chat_agent if chat_only else diagnose_agent
     started_at = time.monotonic()
@@ -162,6 +162,9 @@ def diagnose_with_details(
             reported_tool_calls_offset=baseline_context.get('reported_tool_calls_offset', 0))
         request_budget = RequestBudget(run_limits.request_limit, run_usage.requests,
             reported_requests_offset=baseline_context.get('reported_requests_offset', 0), tool_budget=tool_budget)
+        if settings.diagnosis_budget_closeout and not chat_only:
+            from app.agent.harness.closeout import CloseoutPolicy
+            request_budget.closeout = CloseoutPolicy(run_limits.total_tokens_limit)
         deps = AgentDeps(
             descriptor=descriptor,
             scope=runtime_scope or RunScope(org_id, system_id),
@@ -172,6 +175,7 @@ def diagnose_with_details(
             tool_budget=tool_budget,
             usage_gaps=list(baseline_context.get('gaps', [])),
             question=question,
+            followup_profile=followup_profile,
             skill_steps=skill_steps,
             knowledge_context=knowledge_context,
             conversation_context=conversation_context,
@@ -198,6 +202,9 @@ def diagnose_with_details(
             clock_hint=clock_hint,
             cancel_token=cancel_token,
         )
+        if followup_profile:
+            from ..harness.repair_followup import allowed_tools
+            deps.allowed_tools=allowed_tools(followup_profile)
         if chat_only:deps.allowed_tools=frozenset()
         prompt = prompt_override or (chat_prompt(question,chat_context) if chat_only else _build_prompt(question, images))
         if on_phase is not None:
@@ -241,7 +248,7 @@ def diagnose_with_details(
                     knowledge_context=knowledge_context,
                     error=exc,
                     cancel_token=cancel_token, usage=run_usage, usage_limits=run_limits, request_budget=request_budget, on_progress=on_progress, on_phase=on_phase,
-                    chat_deps=deps if chat_only else None, chat_context=chat_context,
+                    chat_deps=deps if chat_only or followup_profile else None, chat_context=chat_context,
                 )
                 model_name = _model_name(model)
             else:
@@ -291,10 +298,13 @@ def diagnose_with_details(
                         knowledge_context=knowledge_context,
                         error=fallback_exc,
                         cancel_token=cancel_token, usage=run_usage, usage_limits=run_limits, request_budget=request_budget, on_progress=on_progress, on_phase=on_phase,
-                    chat_deps=deps if chat_only else None, chat_context=chat_context,
+                    chat_deps=deps if chat_only or followup_profile else None, chat_context=chat_context,
                     )
         answer = _normalize_answer(result.output)
         usage = result.usage
+        if request_budget.closeout and request_budget.closeout.snapshot()['active']:
+            from app.agent.harness.closeout import NOTICE
+            answer = answer + '\n\n' + NOTICE
 
         if generation:
             generation.end(
@@ -443,6 +453,8 @@ def _usage_json(usage, *, gap_reasons=(), request_budget=None) -> str:
                 'reported_tool_calls': max(0, _num('tool_calls') - getattr(
                     getattr(request_budget, 'tool_budget', None), 'reported_tool_calls_offset', 0)),
                 "cost": str(usage.cost) if getattr(usage,'cost',None) is not None else '',
+                'budget_closeout': request_budget.closeout.snapshot()
+                    if request_budget is not None and getattr(request_budget, 'closeout', None) else None,
                 'usage_complete': usage is not None and not gap_reasons and all(
                     isinstance(getattr(usage,name,None),(int,float)) for name in ('input_tokens','output_tokens','requests'))
                     and (_num('requests')==0 or _num('total_tokens')>0)
@@ -509,18 +521,9 @@ def _cancelled_run(exc, model_name: str, started_at: float, deps) -> DiagnosisRu
     return result
 
 
-_CONCLUSION_MARKER = re.compile(r"^[\s>*#\-]*(?:\*\*)?\s*结论\s*(?:\*\*)?\s*[:：]", re.MULTILINE)
-
-
 def _normalize_answer(answer) -> str:
-    """Drop any preamble the model emits before the mandatory 结论 field."""
-    text = str(answer or "").strip()
-    if not text:
-        return text
-    match = _CONCLUSION_MARKER.search(text)
-    if match and match.start() > 0:
-        text = text[match.start():].lstrip()
-    return re.sub(r"^(?:[-*_]{3,}[ \t]*\n+)+", "", text).lstrip()
+    """Preserve natural answers, including meaningful text before legacy labels."""
+    return str(answer or "").strip()
 
 
 def _model_name(model) -> str:
@@ -543,12 +546,19 @@ def _run_text_fallback(
     on_phase=None,
     chat_deps=None, chat_context=None,
 ):
-    if chat_deps is not None:
+    if chat_deps is not None and not getattr(chat_deps, 'followup_profile', None):
         from ..harness.chat_profile import chat_prompt
         return chat_agent.run_sync(chat_prompt(question,chat_context),deps=chat_deps,model=model,retries=2,
             cancellation_token=cancel_token,usage=usage,usage_limits=usage_limits,
             capabilities=[ModelRequestGuard(request_budget)] if request_budget is not None else [],
             **_stream_kwargs(on_progress,on_phase))
+    from ..harness.answer_style import ANSWER_STYLE
+    if getattr(chat_deps, 'followup_profile', None):
+        from ..harness.repair_followup import prompt as followup_prompt
+        return text_fallback_agent.run_sync(followup_prompt(chat_deps) + '\n\n用户问题：' + question, model=model, retries=2,
+            cancellation_token=cancel_token, usage=usage, usage_limits=usage_limits,
+            capabilities=[ModelRequestGuard(request_budget)] if request_budget is not None else [],
+            **_stream_kwargs(on_progress, on_phase))
     from ..harness.context_data import CONTEXT_RULES, external_block, model_descriptor
     prompt = (
         f"用户问题：{question}\n\n"
@@ -558,7 +568,8 @@ def _run_text_fallback(
         f"知识库上下文：\n{external_block('知识库检索', knowledge_context or '无')}\n\n"
         f"工具调用失败类型：{type(error).__name__}\n\n"
         "本次没有可用的取证工具，不能声称完成实时核查或执行修复。"
-        "请给出：1. 当前能判断的结论；2. 还缺哪些证据；3. 下一步应该如何排查。"
+        "请直接说明当前判断、重要的证据缺口及必要的下一步。\n"
+        + ANSWER_STYLE
     )
     return text_fallback_agent.run_sync(prompt, model=model, retries=2,
         cancellation_token=cancel_token, usage=usage, usage_limits=usage_limits,
@@ -643,7 +654,7 @@ def _apply_gateway_records(calls, records):
         call_id = call.get("call_id", "")
         record = by_id.get(call_id) or by_id.get(call_id.removeprefix("sub-"))
         if record:
-            for key in ("status", "error_code", "duration_ms", "observed_at", "health_observation", "scope"):
+            for key in ("status", "error_code", "duration_ms", "observed_at", "health_observation", "knowledge_refs", "scope"):
                 if key not in record:
                     continue
                 call[key] = record[key]

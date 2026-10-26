@@ -29,6 +29,7 @@ class WorkflowOut(BaseModel):
     approved_at: datetime | None = None
     executed_at: datetime | None = None
     created_at: datetime
+    execution: dict | None = None
 
 
 class WorkflowDecision(BaseModel):

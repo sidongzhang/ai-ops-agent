@@ -13,7 +13,7 @@ import json
 import logging
 from importlib.metadata import version
 from uuid import uuid4
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from sqlmodel import Session, select
 
@@ -341,7 +341,7 @@ def settle_budget(
     """结算：把预留换成实测（未测到则用保守估算值，见 record_run_usage.settle_tokens）。"""
     from sqlalchemy import text
 
-    from app.services.diagnostics.session import row_lock_clause, session as _db_session
+    from app.services.diagnostics.session import session as _db_session
 
     if reservation_id:
         def work(db):
@@ -392,7 +392,7 @@ def release_budget(*, org_id: int, user_id: int, system_id: int, moment: datetim
     """未真正开跑就失败 / 收尸时补释放：把预留扣回来（避免"提前退出导致预留泄漏"）。"""
     from sqlalchemy import text
 
-    from app.services.diagnostics.session import row_lock_clause, session as _db_session
+    from app.services.diagnostics.session import session as _db_session
 
     if reservation_id:
         from app.models.usage import DiagnosisBudgetReservation

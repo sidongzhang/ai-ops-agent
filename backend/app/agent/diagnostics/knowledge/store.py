@@ -18,7 +18,6 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-import httpx
 from sqlalchemy import text
 
 from app.agent.llm import embedding_endpoint
@@ -68,12 +67,15 @@ def _embed(texts: list[str]) -> list[list[float]] | None:
         else f"{base_url}/v1/embeddings"
     )
     if not api_key:
+        from ...harness.preparation_budget import issue
+        issue("embedding_unavailable")
         return None
     out: list[list[float]] = []
     try:
         for start in range(0, len(texts), EMBED_BATCH):
             batch = texts[start:start + EMBED_BATCH]
-            resp = httpx.post(
+            from ...harness.preparation_budget import post
+            resp = post(
                 embeddings_url,
                 headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
                 json={"model": endpoint.model, "input": batch},
@@ -82,7 +84,9 @@ def _embed(texts: list[str]) -> list[list[float]] | None:
             resp.raise_for_status()
             out.extend(item["embedding"] for item in resp.json()["data"])
     except Exception as exc:  # noqa: BLE001
-        log.warning(f"[rag] embedding API 失败: {exc}")
+        from ...harness.preparation_budget import issue
+        issue("embedding_unavailable")
+        log.warning("[rag] embedding API 失败: %s",type(exc).__name__)
         return None
     dim = int(settings.embedding_dim or 0)
     if dim and any(len(v) != dim for v in out):
@@ -212,13 +216,16 @@ def _has_chunks(system_id: str) -> bool:
     from app.core.database import engine
 
     try:
-        with engine.connect() as conn:
+        from ...harness.preparation_budget import connection
+        with connection(engine) as conn:
             row = conn.execute(
                 text("SELECT 1 FROM knowledge_chunks WHERE system_id = :sid LIMIT 1"),
                 {"sid": sid},
             ).first()
         return bool(row)
     except Exception:  # noqa: BLE001 - 索引探测失败按"无索引"处理
+        from ...harness.preparation_budget import issue
+        issue("index_unavailable")
         return False
 
 
@@ -368,9 +375,9 @@ def get_relevant_context(query: str, system_id: str, max_chars: int = MAX_CHARS)
 
 
 @measured('preparation', 'knowledge_retrieval')
-def get_relevant_context_with_memories(query: str, system_id: str, max_chars: int = MAX_CHARS) -> str:
+def get_relevant_context_with_memories(query: str, system_id: str, max_chars: int = MAX_CHARS, *, org_id: int | None = None) -> str:
     """知识库 + 结构化记忆联合版：记忆条目带置信度标注注入上下文。"""
-    hits = search_with_memories(query, system_id, max_chars=max_chars)
+    hits = search_with_memories(query, system_id, max_chars=max_chars, org_id=org_id)
     if not hits:
         return ""
     parts = []
@@ -403,31 +410,41 @@ def search_knowledge_hits(query: str, system_id: str, max_chars: int = MAX_CHARS
 
 
 def _apply_budget(hits: list[dict], max_chars: int) -> list[dict]:
-    """按累计字符预算裁剪（至少保留 1 条）。"""
+    """Bound snippet text, including the first hit, without mutating stored chunks."""
     out: list[dict] = []
     total = 0
     for hit in hits:
         text = hit.get("snippet") or ""
-        if out and total + len(text) > max_chars:
+        remaining = max(0, max_chars - total)
+        if not remaining:
             break
-        out.append(hit)
+        if not text:
+            continue
+        if len(text) > remaining:
+            out.append({**hit, 'snippet': text[:remaining], 'truncated': True})
+            break
+        out.append(dict(hit))
         total += len(text)
     return out
 
 
-def search_with_memories(query: str, system_id: str, max_chars: int = MAX_CHARS) -> list[dict]:
+def search_with_memories(query: str, system_id: str, max_chars: int = MAX_CHARS, *, org_id: int | None = None) -> list[dict]:
     """知识库 + 结构化记忆联合检索：记忆按置信度/有效性加权，作为额外命中合并。
 
     记忆条目标记 source='memory'，name 前缀「记忆」，UI/审计可见来源。
     """
     hits = search_knowledge_hits(query, system_id, max_chars=max_chars)
+    # Documents retain the legacy API, but memory lookup must have explicit tenancy.
+    # Never guess an organization from a system ID or silently query across tenants.
+    if type(org_id) is not int or org_id <= 0:
+        return hits
     try:
-        from ...services.knowledge.memory import search_memories
+        from app.services.knowledge.memory import search_memories
 
         sid = _as_int_system_id(system_id)
         if sid is None:
             return hits
-        memories = search_memories(system_id=sid, query=query, max_results=2)
+        memories = search_memories(org_id=org_id, system_id=sid, query=query, max_results=2)
         for m in memories:
             snippet = f"【{m['validity']}】根因: {m['root_cause']}" + (f" | 处置: {m['remedy']}" if m["remedy"] else "")
             hits.append({
@@ -435,11 +452,13 @@ def search_with_memories(query: str, system_id: str, max_chars: int = MAX_CHARS)
                 "snippet": snippet[:400],
                 "score": m["score"],
                 "memory": True,
+                "validity": m['validity'],
+                "source": m['source'],
             })
         hits.sort(key=lambda h: -h.get("score", 0))
     except Exception as exc:  # noqa: BLE001 - 记忆检索失败不影响知识库结果
         log.debug(f"[memory] 合并记忆检索失败: {exc}")
-    return hits
+    return _apply_budget(hits, max_chars)
 
 
 def _dedupe_hits(hits: list[dict]) -> list[dict]:
@@ -474,7 +493,8 @@ def _vector_hits(query: str, system_id: str) -> list[dict]:
         sid = _as_int_system_id(system_id)
         if sid is None:
             return []
-        with engine.connect() as conn:
+        from ...harness.preparation_budget import connection
+        with connection(engine) as conn:
             rows = conn.execute(
                 text("""
                     SELECT source, content,
@@ -503,7 +523,9 @@ def _vector_hits(query: str, system_id: str) -> list[dict]:
                 break
         return hits
     except Exception as exc:
-        log.warning(f"[rag] pgvector 检索失败: {exc}")
+        from ...harness.preparation_budget import issue
+        issue("vector_unavailable")
+        log.warning("[rag] pgvector 检索失败: %s",type(exc).__name__)
         return []
 
 

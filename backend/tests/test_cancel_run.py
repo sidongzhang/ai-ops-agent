@@ -4,7 +4,6 @@
   * ① 模型请求中停止 → 抛 RunCancelled；带上已完成消息历史与用量；**不触发降级/备用模型**。
   * ② 工具执行中停止 → 已完成的工具结果保留在历史里；相位记为 tool_exec。
 """
-import pytest
 import asyncio
 import threading
 import time
@@ -12,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from pydantic_ai import CancellationToken
-from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
+from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
 from pydantic_ai.models.test import TestModel
 

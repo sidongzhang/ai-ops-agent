@@ -11,7 +11,6 @@ from ..models.diagnostics import DiagnosisReport
 from ..models.improvements import (
     SOURCE_FEEDBACK_DOWN,
     STATUS_APPROVED,
-    STATUS_PENDING,
     STATUS_REJECTED,
     ImprovementCandidate,
 )

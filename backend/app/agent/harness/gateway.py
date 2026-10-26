@@ -44,6 +44,10 @@ class ToolResult:
 def authorize(spec, ctx, arguments):
     deps = ctx.deps
     services = deps.descriptor.get('services', [])
+    followup = getattr(deps, 'followup_profile', None)
+    targets = (followup or {}).get('targets') or []
+    if targets and arguments.get('service') and arguments['service'] not in targets:
+        return '本轮只允许检查追问对应的服务，请勿扩大排查对象'
     service = arguments.get('service')
     if service and service not in {s.get('name') for s in services}:
         return '服务未在当前系统登记，拒绝访问'
@@ -78,6 +82,7 @@ class ToolGateway:
         if rec: rec.update(span,budget_admitted=None if getattr(ctx.deps,'tool_budget',None) is None else False)
         result = None
         health_observation = None
+        knowledge_refs = None
         try:
             budget = getattr(ctx.deps, 'tool_budget', None)
             if budget is not None and (expected_scope is None or expected_scope == scope):
@@ -89,6 +94,13 @@ class ToolGateway:
                 result = ToolResult('工具访问被拒绝：未登记工具', 'denied', 'unknown_tool')
             elif getattr(ctx.deps, 'allowed_tools', None) is not None and name not in ctx.deps.allowed_tools:
                 result = ToolResult('工具访问被拒绝：不在当前代理的工具许可范围内', 'denied', 'tool_not_allowed')
+            elif getattr(getattr(ctx.deps, 'cancel_token', None), 'cancelled', False):
+                raise ToolCancelled('运行已取消，不再执行工具')
+            elif (getattr(getattr(ctx.deps, 'request_budget', None), 'closeout', None)
+                  and ctx.deps.request_budget.closeout.snapshot()['active']):
+                # A provider may still emit a historical tool name after it was
+                # removed from the outgoing schema. Enforce closeout at execution too.
+                result = ToolResult('预算接近上限，已停止新增查询；请依据已有证据收尾。', 'denied', 'budget_closeout')
             else:
                 try:
                     payload = spec.input_model.model_validate(arguments).model_dump()
@@ -146,6 +158,7 @@ class ToolGateway:
                             if getattr(getattr(ctx.deps, 'cancel_token', None), 'cancelled', False):
                                 raise ToolCancelled('运行已取消，丢弃晚到结果')
                             health_observation = getattr(text, "health_observation", None)
+                            knowledge_refs = getattr(text,"knowledge_refs",None)
                             text = str(text)
                             from .evidence import outcome_for_text
                             status, code = outcome_for_text(text)
@@ -180,6 +193,8 @@ class ToolGateway:
                       'duration_ms': round((time.monotonic() - began) * 1000)}
             if health_observation is not None and result and result.status == 'success':
                 record['health_observation'] = health_observation
+            if knowledge_refs is not None and result and result.status == 'success':
+                record['knowledge_refs'] = knowledge_refs
             records = getattr(ctx.deps, 'gateway_records', None)
             if records is not None:
                 records.append(record)

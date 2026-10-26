@@ -150,6 +150,8 @@ def execute_job(report_id):
     options = payload["options"]
     if payload.get("images"):
         options["images"] = [(mime, base64.b64decode(data)) for mime, data in payload["images"]]
+    if performance and context_span:
+        performance.end(context_span)
     from .service import complete_diagnosis_report
     def enforce_deadline():
         from . import cancel_bus

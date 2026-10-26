@@ -151,7 +151,10 @@ def get_efficiency_analytics(
         if a.event_type in {"workflow.resolve.rechecked", "workflow.executed"}
         and a.status == "success"
     }
-    workflows_verified_count = sum(1 for w in all_workflows if w.status == "completed")
+    workflows_verified_count = sum(
+        1 for w in all_workflows
+        if w.status == "completed" and w.system_id in workflow_verify_events
+    )
 
     # ── 自动补全统计 ──
     systems_with_diagnosis = {a.system_id for a in diagnosis_logs}

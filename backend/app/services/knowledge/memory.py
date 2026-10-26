@@ -17,7 +17,6 @@ from app.models.knowledge import (
     VALIDITY_CONFIRMED,
     VALIDITY_FAILED,
     VALIDITY_UNCONFIRMED,
-    KnowledgeMemory,
 )
 
 log = logging.getLogger(__name__)
@@ -239,28 +238,28 @@ def search_memories(
     返回 [{symptom, root_cause, remedy, source, confidence, validity, score}]。
     """
     from app.core.database import engine
-    from sqlmodel import Session
 
     try:
         vecs = _embed_one(query)
         if vecs is None:
             return []
         qv = "[" + ",".join(f"{x:.7g}" for x in vecs) + "]"
-        with Session(engine) as session:
+        from app.agent.harness.preparation_budget import session as read_session, CURRENT
+        with read_session(engine) as session:
             rows = session.execute(
                 text(
                     """
                     SELECT id, symptom, root_cause, remedy, source, confidence, validity,
                            1 - (embedding <=> CAST(:qv AS vector)) AS similarity, created_at
                     FROM knowledge_memories
-                    WHERE system_id = :sid
+                    WHERE system_id = :sid AND org_id = :org
                       AND validity != :failed
                       AND embedding IS NOT NULL
                     ORDER BY embedding <=> CAST(:qv AS vector)
                     LIMIT :k
                     """
                 ),
-                {"qv": qv, "sid": system_id, "failed": VALIDITY_FAILED, "k": max_results * 3},
+                {"qv": qv, "sid": system_id, "org": org_id, "failed": VALIDITY_FAILED, "k": max_results * 3},
             ).all()
         now = datetime.now(timezone.utc)
         hits = []
@@ -285,7 +284,7 @@ def search_memories(
         top = hits[:max_results]
         try:  # 命中热度（供后续排序/治理参考）
             ids = [h["id"] for h in top if h.get("id")]
-            if ids:
+            if ids and CURRENT.get() is None:
                 session.execute(
                     text("UPDATE knowledge_memories SET hit_count = hit_count + 1 WHERE id = ANY(:ids)"),
                     {"ids": ids},
@@ -297,5 +296,7 @@ def search_memories(
             hit.pop("id", None)
         return top
     except Exception as exc:  # noqa: BLE001
-        log.debug("[memory] 检索失败: %s", exc)
+        from app.agent.harness.preparation_budget import issue
+        issue("memories_unavailable")
+        log.debug("[memory] 检索失败: %s",type(exc).__name__)
         return []

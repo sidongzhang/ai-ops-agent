@@ -1,4 +1,3 @@
-import pytest
 import tempfile
 import unittest
 import importlib
@@ -1577,17 +1576,12 @@ class WorkflowServiceTests(unittest.TestCase):
             session.commit()
             session.refresh(workflow)
 
-            with self.assertRaisesRegex(ValueError, "不可重复决策"):
-                self._run_async(
-                    workflow_service.decide_workflow(
-                        session,
-                        self.system.id,
-                        workflow.id,
-                        1,
-                        WorkflowDecision(approved=False),
-                        self.owner,
-                    )
-                )
+            result = self._run_async(
+                workflow_service.decide_workflow(session, self.system.id, workflow.id, 1,
+                    WorkflowDecision(approved=False), self.owner)
+            )
+            self.assertEqual(result.status, "done")  # replay reports existing outcome; no execution
+
 
     def test_decide_workflow_blocks_restart_without_permission(self) -> None:
         with Session(self.engine) as session:
@@ -1607,7 +1601,7 @@ class WorkflowServiceTests(unittest.TestCase):
             session.commit()
             session.refresh(workflow)
 
-            with self.assertRaisesRegex(PermissionError, "重启权限"):
+            with self.assertRaisesRegex(PermissionError, "审批权限|重启权限"):
                 self._run_async(
                     workflow_service.decide_workflow(
                         session,
@@ -1803,6 +1797,7 @@ class CollectorAndHealthServiceTests(unittest.TestCase):
                         }
                     ]
                 },
+                authorized_restart=True,
             )
         finally:
             collector_ws_client.subprocess.run = original_run
@@ -1828,11 +1823,13 @@ class CollectorAndHealthServiceTests(unittest.TestCase):
                 "restart_systemd",
                 {"service": "Spring API", "unit": "spring-api.service"},
                 descriptor,
+                authorized_restart=True,
             )
             blocked = collector_ws_client._handle_command(
                 "restart_systemd",
                 {"service": "Spring API", "unit": "other.service"},
                 descriptor,
+                authorized_restart=True,
             )
         finally:
             collector_ws_client.subprocess.run = original_run
@@ -2353,7 +2350,7 @@ class AuditServiceTests(unittest.TestCase):
                 session, org_id=1, event_type="diagnosis.completed", system_id=2,
                 actor_type="agent", actor_id="agent-1", status="success",
             )
-            log3 = record_audit_event(
+            record_audit_event(
                 session, org_id=2, event_type="test.event", system_id=3,
                 actor_type="user", actor_id="2", status="failed",
             )
