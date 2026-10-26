@@ -41,3 +41,13 @@ build/
 # Native Pi SQLite journal sidecars
 *.db-wal
 *.db-shm
+
+# ── 本地评测产物与个人材料（可再生成 / 不入库）──────────────
+backend/.coverage
+evals/results/
+RGP_*.pdf
+RGP_*.pptx
+deck_prev/
+rgp_assets/
+work/
+build_deck_rgp.py
