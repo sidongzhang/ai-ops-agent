@@ -1,0 +1,6 @@
+[Unit]
+Description=AIOps platform
+Wants=aiops-postgres.service aiops-redis.service aiops-embedding.service aiops-api.service aiops-worker.service aiops-diagnosis.service aiops-web.service
+
+[Install]
+WantedBy=default.target

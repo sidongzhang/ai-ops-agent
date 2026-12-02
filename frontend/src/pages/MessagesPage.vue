@@ -223,6 +223,7 @@ function hasProcessingStatus(item) {
 
 function processingStatusText(item) {
   const status = item.related?.processing_status
+  if (status === 'not_required') return '原始报告已接收'
   if (status === 'queued') return '等待分析'
   if (status === 'done') return item.related?.processing_mode === 'rules' ? '规则分析完成' : '智能分析完成'
   if (status === 'failed') return '分析失败'
@@ -233,6 +234,7 @@ function processingStatusText(item) {
 
 function processingStatusColor(item) {
   const status = item.related?.processing_status
+  if (status === 'not_required') return 'default'
   if (status === 'done') return 'success'
   if (status === 'queued') return 'processing'
   if (status === 'failed' || status === 'enqueue_failed') return 'error'
@@ -487,7 +489,7 @@ async function createIncidentWorkflow(incident) {
   try {
     const { data } = await api.post(`/incidents/${incident.id}/workflow`)
     pendingWorkflows.value = [data, ...pendingWorkflows.value.filter((item) => item.id !== data.id)]
-    message.success('已生成修复提案，请到审批中心确认执行')
+    message.success('已生成修复提案，可在运维操作中输入密码确认')
     window.dispatchEvent(new Event('aiops:approvals-changed'))
   } catch (error) {
     message.error(error?.response?.data?.detail || '修复提案生成失败')
@@ -589,7 +591,7 @@ onMounted(loadMessages)
           <div class="workflow-spotlight__title">待处理修复提案</div>
           <div class="workflow-spotlight__sub">AI 已根据当前异常生成建议动作，适合从这里直接进入审批</div>
         </div>
-        <a-button size="small" @click="router.push('/approvals')">前往审批中心</a-button>
+        <a-button size="small" @click="router.push('/approvals')">前往运维操作</a-button>
       </div>
       <div class="workflow-spotlight__list">
         <button

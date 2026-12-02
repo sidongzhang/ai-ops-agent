@@ -1,0 +1,18 @@
+[Unit]
+Description=AIOps dedicated public tunnel
+PartOf=aiops.target
+After=aiops-web.service
+Requires=aiops-web.service
+
+[Service]
+Environment=HTTP_PROXY=http://127.0.0.1:17894
+Environment=HTTPS_PROXY=http://127.0.0.1:17894
+Environment=NO_PROXY=127.0.0.1,localhost
+ExecStart=/data/zhangsidong/ai-ops-agent/runtime/bin/cloudflared --config /data/zhangsidong/ai-ops-agent/config/cloudflared.yml tunnel --no-prechecks run
+Restart=on-failure
+RestartSec=5
+StandardOutput=append:/data/zhangsidong/ai-ops-agent/logs/tunnel.log
+StandardError=append:/data/zhangsidong/ai-ops-agent/logs/tunnel.log
+
+[Install]
+WantedBy=aiops.target

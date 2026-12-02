@@ -1,5 +1,6 @@
 """Application services for collector CRUD and agent reporting."""
-import shlex
+import json
+from urllib.parse import urlsplit
 from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
@@ -60,6 +61,10 @@ def get_collector_config(session: Session, collector: Collector) -> CollectorCon
     # 远程系统的草稿服务也要下发，采集器连接后才能替平台完成首次测试。
     services = list_services_for_system(session, system.id)
     descriptor = system_to_descriptor(system, services)
+    if not system.local and descriptor['infra'].get('prometheus_only') is True:
+        from app.services.descriptors.prometheus import find_prometheus_service
+        source = find_prometheus_service(descriptor)
+        descriptor['services'] = [source] if source else []
     return CollectorConfig(
         system_id=system.id,
         name=system.name,
@@ -79,6 +84,9 @@ def record_collector_report(session: Session, collector: Collector, body: Collec
     else:
         # 兼容早期只创建采集器、尚未登记服务的远程系统。
         results = [service.model_dump() for service in body.services]
+    if not system.local and (system.infra or {}).get('prometheus_only') is True:
+        names = {service['name'] for service in get_collector_config(session, collector).services}
+        results = [item for item in results if item['name'] in names]
     # Remote collectors report more frequently than the scheduler. Respect
     # the same per-system switch so pausing monitoring behaves identically
     # for local and remote systems.
@@ -127,17 +135,28 @@ def build_collector_bundle(
     if not collector_key or hash_collector_key(collector_key) != collector.token_hash:
         raise ValueError("采集器密钥不正确，请使用刚创建时显示的明文密钥")
 
+    parsed = urlsplit(platform_url)
+    if (parsed.scheme not in ('http', 'https') or not parsed.hostname
+            or parsed.username or parsed.password or parsed.query or parsed.fragment
+            or any(ord(char) <= 32 or char in '\"<>^|%' for char in platform_url)):
+        raise ValueError('平台地址须为不含凭据、查询参数或脚本特殊字符的 HTTP/HTTPS 地址')
+
     root = Path(settings.repo_root)
     files = (
+        "collector/windows_launcher.py",
+        "shared/collector_offline.py",
+        "shared/prometheus_catalog.py",
         "collector/run.py",
         "collector/ws_client.py",
         "collector/reliable_restart.py",
         "shared/restart_journal.py",
+        "shared/operation_boundaries.py",
+        "shared/ops_policy.py",
         "collector/requirements.txt",
-        "collector/Dockerfile",
         "collector/README.md",
         "shared/connectors/__init__.py",
         "shared/connectors/base.py",
+        "shared/connectors/camunda.py",
         "shared/connectors/docker_logs.py",
         "shared/connectors/http.py",
         "shared/connectors/k8s.py",
@@ -147,71 +166,30 @@ def build_collector_bundle(
         "shared/connectors/tcp.py",
     )
     missing = [path for path in files if not (root / path).is_file()]
+    missing += [f'collector/windows/{name}' for name in (
+        'install_and_run_windows.bat', 'run_collector.bat', 'run_collector.ps1', 'BUNDLE_README.txt'
+    ) if not (root / 'collector' / 'windows' / name).is_file()]
     if missing:
         raise RuntimeError(f"采集器文件缺失：{', '.join(missing)}")
 
-    run_script = (
-        "#!/bin/sh\n"
-        "set -eu\n"
-        f"PLATFORM_URL={shlex.quote(platform_url.rstrip('/'))} \\\n"
-        f"COLLECTOR_KEY={shlex.quote(collector_key)} \\\n"
-        "COLLECTOR_INTERVAL=30 python collector/run.py\n"
-    )
-    bat_script = (
-        "@echo off\r\n"
-        "cd /d \"%~dp0\"\r\n"
-        f"set \"PLATFORM_URL={platform_url.rstrip('/')}\" \r\n"
-        f"set \"COLLECTOR_KEY={collector_key}\" \r\n"
-        "set \"COLLECTOR_INTERVAL=30\" \r\n"
-        "python collector\\run.py\r\n"
-        "if errorlevel 1 pause\r\n"
-    )
-    ps1_script = (
-        "$ErrorActionPreference = 'Stop'\r\n"
-        "Set-Location $PSScriptRoot\r\n"
-        f"$env:PLATFORM_URL = '{platform_url.rstrip('/')}'\r\n"
-        f"$env:COLLECTOR_KEY = '{collector_key}'\r\n"
-        "$env:COLLECTOR_INTERVAL = '30'\r\n"
-        "python collector/run.py\r\n"
-        "if ($LASTEXITCODE -ne 0) { Read-Host '按 Enter 退出' }\r\n"
-    )
-    install_bat = (
-        "@echo off\r\n"
-        "cd /d \"%~dp0\"\r\n"
-        "echo === AIOps 采集器 Windows 一键安装 ===\r\n"
-        "python --version >nul 2>&1 || (\r\n"
-        "  echo 未找到 Python，请先安装 Python 3.12+ 并勾选 Add to PATH\r\n"
-        "  pause & exit /b 1\r\n"
-        ")\r\n"
-        "python -m pip install -r collector\\requirements.txt\r\n"
-        "if errorlevel 1 pause & exit /b 1\r\n"
-        "call run_collector.bat\r\n"
-    )
+    from app.core.shared_path import ensure_shared_path
+    ensure_shared_path()
+    from collector_offline import TARGET, verify_offline_assets
+    try:
+        _, wheels = verify_offline_assets(root)
+    except ValueError as exc:
+        raise RuntimeError(f"Windows 离线包不可用：{exc}。请管理员运行 prepare-collector-offline.py") from None
     output = BytesIO()
     with ZipFile(output, "w", ZIP_DEFLATED) as bundle:
         for relative in files:
             bundle.write(root / relative, relative)
-        bundle.writestr("run_collector.sh", run_script)
-        bundle.writestr("run_collector.bat", bat_script)
-        bundle.writestr("run_collector.ps1", ps1_script)
-        bundle.writestr("install_and_run_windows.bat", install_bat)
-        bundle.writestr(
-            "BUNDLE_README.txt",
-            "=== AIOps 采集器安装包 ===\n\n"
-            "【Windows 推荐】\n"
-            "1. 解压到任意目录\n"
-            "2. 双击 install_and_run_windows.bat（会自动安装依赖并启动）\n"
-            "   或在 PowerShell 中执行：.\\run_collector.ps1\n"
-            "   注意：不要用 Linux 的 PLATFORM_URL=xxx python ... 写法，PowerShell 不支持。\n\n"
-            "【Linux / macOS】\n"
-            "1. python -m pip install -r collector/requirements.txt\n"
-            "2. sh run_collector.sh\n\n"
-            "【Docker】\n"
-            "见 collector/README.md\n\n"
-            "【升级与执行记录】\n"
-            "升级须复用原 COLLECTOR_KEY 和原 AIOPS_EXECUTION_STATE_DIR（默认用户目录）。\n"
-            "Docker 须复用原持久数据卷。记录身份丢失时无法确认旧操作，不可自动重发。\n"
-            "新版本记录不可写时禁止重启，旧版本仅保留只读；重启均需平台审批。\n\n"
-            "服务地址必须能从采集器所在网络访问；127.0.0.1 指采集器所在主机，不是平台主机。\n",
-        )
+        directory = root / 'collector' / 'offline' / TARGET
+        for path in [directory / 'manifest.json', directory / 'requirements.lock', *wheels]:
+            bundle.write(path, path.relative_to(root))
+        for filename in ('install_and_run_windows.bat', 'run_collector.bat', 'run_collector.ps1', 'BUNDLE_README.txt'):
+            source = (root / 'collector' / 'windows' / filename).read_text(encoding='utf-8')
+            bundle.writestr(filename, source.replace('\n', '\r\n').encode('utf-8'))
+        bundle.writestr('collector-config.json', json.dumps({
+            'platform_url': platform_url.rstrip('/'), 'collector_key': collector_key,
+        }, ensure_ascii=False, indent=2).encode('utf-8'))
     return output.getvalue()

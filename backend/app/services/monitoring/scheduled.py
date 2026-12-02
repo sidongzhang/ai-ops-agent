@@ -56,6 +56,9 @@ def run_scheduled_health_checks() -> dict:
         systems = session.exec(select(MonitoredSystem)).all()
         for system in systems:
             try:
+                if not system.local and (system.infra or {}).get('prometheus_only') is True:
+                    skipped += 1
+                    continue
                 monitoring = get_monitoring_config(system)
                 if not monitoring.enabled:
                     skipped += 1

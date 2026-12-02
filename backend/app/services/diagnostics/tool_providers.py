@@ -9,6 +9,7 @@ import logging
 from sqlmodel import Session
 
 from app.core import metrics
+from app.core.config import settings
 from app.services.audit import record_audit_event
 from app.services.collectors.exec import select_online_collector
 from app.services.data_analysis import (
@@ -25,20 +26,189 @@ from app.services.realtime.websocket import manager
 log = logging.getLogger(__name__)
 
 
+def _business_mysql_provider(system, org_id, actor_id):
+    from app.services.business_mysql import binding_for, provider
+    try:
+        binding_for(system)
+    except ValueError:
+        return None
+    return provider(system.id, org_id, actor_id)
+
+
+def _uploaded_report_query(system, org_id):
+    system_id = system.id
+    def execute(**kwargs):
+        from app.core.database import engine
+        from app.services import external_reports
+        with Session(engine) as scoped:
+            try:
+                operation = kwargs.pop('operation', '')
+                field = kwargs.pop('field', '')
+                if operation:
+                    result = external_reports.aggregate(scoped, system_id, org_id,
+                        date_from=kwargs['date_from'], date_to=kwargs['date_to'],
+                        kind=kwargs['report_type'], path=kwargs['data_path'], operation=operation, field=field)
+                else:
+                    result = external_reports.query(scoped, system_id, org_id, **kwargs)
+                return external_reports.bounded(result)
+            except (ValueError, LookupError) as exc:
+                return f'报告查询无法确认：{exc}；不改查对方业务数据库'
+    return execute
+
+
+def _mysql_metrics_query(system, org_id):
+    system_id = system.id
+    def execute(metric):
+        from app.core.database import engine
+        from app.services.prometheus_access import read_mysql
+        with Session(engine) as scoped:
+            result = read_mysql(scoped, system_id, org_id, metric)
+            def available(value):
+                return isinstance(value, dict) and (value.get('status') == 'available' or any(available(v) for v in value.values()))
+            text = json.dumps(result, ensure_ascii=False, default=str)
+            return text if available(result) else 'MySQL指标不可用：' + text
+    return execute
+
+
+def _prometheus_metrics_query(system, org_id):
+    system_id = system.id
+    def execute(**kwargs):
+        from app.core.database import engine
+        from app.services import prometheus_catalog
+        with Session(engine) as scoped:
+            try:
+                result = prometheus_catalog.query(scoped, system_id, org_id, **kwargs)
+            except (LookupError, ValueError) as exc:
+                result = {'status': 'query_failed', 'detail': str(exc)}
+            text = prometheus_catalog.bounded(result)
+            return text if result.get('status') in {'catalog_available', 'samples_available'} else '指标查询不可用：' + text
+    return execute
+
+
+def _resource_provider(system_id, org_id, cancel_token=None):
+    def execute(**args):
+        from app.services.resource_overview import read
+        try:
+            result = read(system_id, org_id, **args, cancelled=lambda: bool(getattr(cancel_token, 'cancelled', False)))
+        except (ValueError, LookupError) as exc:
+            return '资源查询不可用：' + str(exc)
+        result = json.loads(json.dumps(result, ensure_ascii=False, default=str))
+        # Strip duplicate provenance, not observations: full-system snapshots
+        # otherwise lose memory/disk while retaining the first CPU sample.
+        for row in result.get('resources') or []:
+            row.pop('candidates', None)
+            observations = row.get('observations') or []
+            defaults = {}
+            for key in ('unit', 'type', 'semantics', 'timestamp_basis', 'cached', 'partial'):
+                if observations and all(key in o and o[key] == observations[0].get(key) for o in observations):
+                    defaults[key] = observations[0][key]
+                    for observation in observations:
+                        observation.pop(key)
+            row['observation_defaults'] = defaults
+            for observation in row.get('observations') or []:
+                observation.pop('note', None)
+                if not observation.get('help'):
+                    observation.pop('help', None)
+                observation['labels'] = {key: value for key, value in (observation.get('labels') or {}).items()
+                    if key not in {'__name__', 'job', 'instance', 'target_id'}}
+                if not observation['labels']:
+                    observation.pop('labels')
+        # Successful checks duplicate observations. Keep missing/error checks.
+        result['checks'] = [c for c in result.get('checks') or [] if c.get('status') != 'samples_available']
+        rows = result.get('resources') or []
+        if rows and all(row.get('observation_defaults') == rows[0].get('observation_defaults') for row in rows):
+            result['observation_defaults'] = rows[0]['observation_defaults']
+            for row in rows:
+                row.pop('observation_defaults')
+        # Keep a bounded result, explicitly mark omitted observations; never
+        # change unknown units or partial status into a complete measurement.
+        while len(json.dumps(result, ensure_ascii=False, separators=(',', ':'))) > 9500:
+            rows = result.get('resources') or []
+            largest = max(rows, key=lambda r: len(r['observations']), default=None)
+            if result.get('checks'):
+                result['checks'].pop()
+            elif largest and len(largest['observations']) > 1:
+                largest['observations'].pop()
+            elif len(rows) > 1:
+                rows.pop()
+            else:
+                return '资源查询不可用：单条资源过大，请指定服务和cpu/memory/disk等分类'
+            result['has_more'] = True
+            result['scope_note'] = '上下文仅保留部分观测；指定服务和分类可缩小查询，不是全量'
+        text = json.dumps(result, ensure_ascii=False, separators=(',', ':'))
+        return text if result.get('resources') else '资源查询不可用：' + text
+    return execute
+
+
 def _remote_command(session: Session, system):
     if system.local:
         return None
-    collector = select_online_collector(session, system.id)
-    if not collector or not manager.is_connected(collector.id):
-        return None
+    system_id = system.id
+    collector = select_online_collector(session, system_id)
+    from app.core.security import decrypt_sensitive_fields
+    from app.models.collectors import Collector
+    binding = (decrypt_sensitive_fields(getattr(system, 'infra', {}) or {}).get('prometheus_binding') or {})
+    bound_id = binding.get('collector_id')
+    bound = session.get(Collector, bound_id) if bound_id else None
+    bound_valid = bool(bound and bound.system_id == system.id and bound.org_id == system.org_id)
+    from app.services.collectors.exec import metric_collector_id, prepare_metric_command
+    catalog_id = metric_collector_id(system, 'prometheus_catalog')
+    catalog_collector = session.get(Collector, catalog_id) if catalog_id else None
+    catalog_valid = bool(catalog_collector and catalog_collector.system_id == system.id and catalog_collector.org_id == system.org_id)
+    from app.repositories.systems import list_enabled_services_for_system
+    from app.services.descriptors.builder import system_to_descriptor
+    catalog_descriptor = None
+    if collector and manager.is_connected(collector.id) and (getattr(system, 'infra', {}) or {}).get('prometheus_scope'):
+        catalog_descriptor = system_to_descriptor(system, list_enabled_services_for_system(session, system_id))
+    if collector and manager.is_connected(collector.id):
+        collector_id = collector.id
+        def execute(command: str, args: dict) -> dict:
+            try:
+                target_id = collector_id
+                if command == 'prometheus_catalog':
+                    if catalog_id:
+                        if not catalog_valid:
+                            return {'ok': False, 'result': '指标目录绑定的采集器不属于当前系统'}
+                        target_id = catalog_id
+                    if catalog_descriptor:
+                        from prometheus_catalog import prepare
+                        args = prepare(catalog_descriptor, args)
+                    else:
+                        args = prepare_metric_command(session, system, command, args)
+                if command in {'query_prometheus', 'query_prometheus_range'} and bound_id:
+                    if not bound_valid:
+                        return {'ok': False, 'result': '绑定的采集器不属于当前系统，拒绝查询'}
+                    target_id = bound_id
+                return {**manager.send_command_sync(target_id, command, args), 'collector_id': target_id}
+            except Exception as exc:  # noqa: BLE001
+                return {"ok": False, "result": str(exc)}
+        return execute
 
-    def execute(command: str, args: dict) -> dict:
+    # 诊断 worker 进程里没有 WS 连接：把命令桥接回 API 进程执行。
+    # 远程系统绝不能静默回退到平台本地探活（那会把远端正常服务判成不可达）。
+    def bridge(command: str, args: dict) -> dict:
+        secret = (settings.internal_rpc_secret or "").strip()
+        if not secret:
+            return {"ok": False, "result": "采集器不可达：内部命令桥未配置（INTERNAL_RPC_SECRET 为空）"}
         try:
-            return manager.send_command_sync(collector.id, command, args)
-        except Exception as exc:  # noqa: BLE001
-            return {"ok": False, "result": str(exc)}
+            import httpx
 
-    return execute
+            resp = httpx.post(
+                f"{settings.internal_rpc_url.rstrip('/')}/internal/collector/command",
+                json={"system_id": system_id, "cmd": command, "args": args or {}},
+                headers={"X-Internal-Secret": secret},
+                timeout=45,
+            )
+            if resp.status_code == 200:
+                return resp.json()
+            return {
+                "ok": False,
+                "result": f"采集器不可达（HTTP {resp.status_code}）：{resp.text[:200]}",
+            }
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "result": f"采集器命令桥不可用：{exc}"}
+
+    return bridge
 
 
 def _archive_access(session: Session, system, org_id: int):
@@ -165,6 +335,8 @@ def _code_sandbox(system, raw_fetch):
 
 
 def _business_data_query(session: Session, system, org_id: int, actor_id: str):
+    if not system.local:
+        return None
     config = get_readonly_database_config(session, system.id, org_id)
     if not config.enabled:
         return None
@@ -202,6 +374,8 @@ def _business_data_query(session: Session, system, org_id: int, actor_id: str):
 
 def _business_dataset_query(session: Session, system, org_id: int, actor_id: str):
     """Build the agent's dataset tool + prompt catalog from the readonly source config."""
+    if not system.local:
+        return None, ''
     config = get_dataset_source_config(session, system.id, org_id)
     if not config or config.get("enabled") is False:
         return None, ""

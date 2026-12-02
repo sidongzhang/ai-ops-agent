@@ -13,6 +13,7 @@ from sqlmodel import Session, select
 
 from ..core.database import engine
 from ..models.collectors import Collector
+from ..models.systems import MonitoredSystem
 from ..core.security import hash_collector_key
 from ..services.realtime.websocket import manager
 
@@ -30,13 +31,15 @@ async def collector_ws(
         collector = session.exec(
             select(Collector).where(Collector.token_hash == hash_collector_key(key))
         ).first()
+        system = session.get(MonitoredSystem, collector.system_id) if collector else None
+        prometheus_only = bool(system and not system.local and (system.infra or {}).get('prometheus_only') is True)
 
     if not collector:
         await websocket.close(code=4001, reason="无效的采集器密钥")
         return
 
     collector_id = collector.id
-    await manager.connect(collector_id, websocket)
+    await manager.connect(collector_id, websocket, prometheus_only=prometheus_only)
     log.info(f"[ws] 采集器 {collector_id} 已连接（system_id={collector.system_id}）")
 
     try:
@@ -44,9 +47,9 @@ async def collector_ws(
             data = await websocket.receive_json()
             if manager._conns.get(collector_id) is not websocket:
                 break
-            if data.get('kind')=='restart_hello':
+            if data.get('kind')=='restart_hello' and not prometheus_only:
                 identity=data.get('journal_id','')
-                if data.get('version')==1 and isinstance(identity,str) and len(identity)==32:
+                if data.get('version')==2 and isinstance(identity,str) and len(identity)==32:
                     manager.restart_capabilities[collector_id]=identity
                     log.info('[restart] collector=%s durable protocol v1 ready',collector_id)
                 else:manager.restart_capabilities.pop(collector_id,None)

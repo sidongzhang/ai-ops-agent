@@ -1,0 +1,21 @@
+[Unit]
+Description=AIOps diagnosis
+PartOf=aiops.target
+After=aiops-api.service
+Requires=aiops-api.service
+
+[Service]
+Type=simple
+WorkingDirectory=/data/zhangsidong/ai-ops-agent/repo/backend
+EnvironmentFile=/data/zhangsidong/ai-ops-agent/config/app.env
+Environment=PATH=/data/zhangsidong/ai-ops-agent/repo/backend/.venv/bin:/data/zhangsidong/ai-ops-agent/runtime/services/bin:/data/zhangsidong/.local/bin:/usr/bin:/bin
+
+ExecStart=/data/zhangsidong/ai-ops-agent/repo/backend/.venv/bin/celery -A app.workers.celery:celery worker -Q diagnoses --concurrency=2 --loglevel=INFO --hostname=diagnosis@%H
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=120
+StandardOutput=append:/data/zhangsidong/ai-ops-agent/logs/diagnosis.log
+StandardError=append:/data/zhangsidong/ai-ops-agent/logs/diagnosis.log
+
+[Install]
+WantedBy=aiops.target

@@ -2,6 +2,7 @@
 import { computed, reactive, watch } from 'vue'
 import { message } from 'ant-design-vue'
 import api from '../../../api'
+import HttpHealthFields from '../../services/HttpHealthFields.vue'
 import {
   buildServicePayload,
   CONNECTOR_FIELDS,
@@ -17,6 +18,7 @@ const props = defineProps({
   open: { type: Boolean, required: true },
   systemId: { type: String, required: true },
   systemLocal: { type: Boolean, default: false },
+  initialPreset: { type: String, default: 'nginx' },
 })
 
 const emit = defineEmits(['update:open', 'created'])
@@ -32,8 +34,15 @@ const state = reactive({
 const newSvc = reactive(createDetailServiceDraft())
 const addressMeta = computed(() => getTargetAddressMeta(props.systemLocal))
 
+watch(() => props.open, open => {
+  if (open && !state.draftId) {
+    Object.assign(newSvc, createDetailServiceDraft(SERVICE_PRESETS[props.initialPreset] ? props.initialPreset : 'nginx'))
+    resetProbe()
+  }
+})
+
 function payloadSignature() {
-  return JSON.stringify(buildServicePayload(newSvc))
+  return JSON.stringify(newSvc)
 }
 
 function resetProbe() {
@@ -67,6 +76,14 @@ function onNewPresetChange() {
 
 async function testService() {
   if (!newSvc.name.trim()) return message.warning('请输入服务名称')
+  if (props.initialPreset === 'prometheus') {
+    try {
+      const url = new URL(String(newSvc.fields.url || '').trim())
+      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error('invalid address')
+    } catch {
+      return message.warning('请填写完整的 HTTP/HTTPS 地址；账号密码和查询参数不要写进地址')
+    }
+  }
   state.testing = true
   state.probeResult = null
   try {
@@ -88,7 +105,8 @@ async function testService() {
     else message.error(`测试未通过：${data.detail}`)
   } catch (error) {
     state.probePassed = false
-    state.probeResult = { ok: false, detail: error?.response?.data?.detail || '测试失败' }
+    const detail = error?.response?.data?.detail
+    state.probeResult = { ok: false, detail: typeof detail === 'string' ? detail : (detail?.[0]?.msg || error.message || '测试失败') }
     message.error(state.probeResult.detail)
   } finally {
     state.testing = false
@@ -127,7 +145,7 @@ watch(
 <template>
   <a-modal
     :open="open"
-    title="添加被监控服务"
+    :title="initialPreset === 'prometheus' ? '添加 Prometheus 来源' : '添加被监控服务'"
     width="520px"
     :confirm-loading="state.loading"
     @update:open="emit('update:open', $event)"
@@ -148,7 +166,7 @@ watch(
         <a-input v-model:value="newSvc.name" placeholder="如 Nginx、主库 MySQL" size="large" />
       </div>
 
-      <div class="add-field">
+      <div v-if="initialPreset !== 'prometheus'" class="add-field">
         <label class="add-label">服务类型</label>
         <div class="add-type-grid">
           <button
@@ -169,7 +187,12 @@ watch(
         </div>
       </div>
 
-      <div v-if="SERVICE_PRESETS[newSvc.preset].buildConfig && SERVICE_PRESETS[newSvc.preset].inputs.length" class="add-field">
+      <div v-if="initialPreset === 'prometheus'" class="add-field">
+        <label class="add-label">Prometheus 地址 <span class="req-star">*</span></label>
+        <a-input v-model:value="newSvc.fields.url" placeholder="http://Prometheus主机:9090" size="large" />
+        <p class="param-label">填写现有接入通道能够访问的完整地址，可以包含反向代理路径。</p>
+      </div>
+      <div v-else-if="SERVICE_PRESETS[newSvc.preset].buildConfig && SERVICE_PRESETS[newSvc.preset].inputs.length" class="add-field">
         <label class="add-label">连接参数</label>
         <div class="params-row">
           <div
@@ -206,6 +229,7 @@ watch(
         </div>
       </div>
 
+      <HttpHealthFields v-if="newSvc.connector === 'http'" v-model:draft="newSvc.httpHealth" />
       <a-alert
         v-if="state.probeResult"
         :type="state.probeResult.ok ? 'success' : 'error'"

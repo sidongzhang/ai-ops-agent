@@ -89,6 +89,12 @@ def process_message_by_id(message_id: int, db_engine=None) -> dict:
 
 
 def enrich_message(session: Session, message: SystemMessage) -> SystemMessage:
+    if message.source == 'openapi' and message.message_type in {'daily_report', 'weekly_report', 'monthly_report'}:
+        # Also fence jobs queued before the change; receipt is not an AI generation request.
+        message.related = {**(message.related or {}), 'need_llm_process': False, 'processing_status': 'not_required'}
+        session.add(message)
+        session.commit()
+        return message
     related = dict(message.related or {})
     context = related.get("context", {}) if isinstance(related.get("context", {}), dict) else {}
     service = context.get("service") or context.get("component") or ""

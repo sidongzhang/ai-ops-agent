@@ -2,7 +2,7 @@
 import httpx
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlmodel import Session
 
 from ..core.database import get_session
@@ -45,6 +45,7 @@ from ..services.systems.service import (
 router = APIRouter(prefix="/systems", tags=["systems"])
 
 class UnknownRestartResolution(BaseModel):
+    password: str = Field(default="", repr=False, max_length=1024)
     note: str
     confirmed_no_active_execution: bool
 
@@ -59,6 +60,8 @@ def acknowledge_unknown_restart(system_id:int,workflow_id:int,body:UnknownRestar
         raise HTTPException(404,'申请不存在')
     if not body.confirmed_no_active_execution:
         raise HTTPException(400,'须先核实旧操作不再执行，并确认可能重复重启的风险')
+    from ..services.workflows.confirmation import password_check
+    password_check(session,user,body.password)
     try:acknowledge_unknown(session,workflow,user,body.note)
     except PermissionError as exc:raise HTTPException(403,str(exc))
     except ValueError as exc:raise HTTPException(400,str(exc))
@@ -177,6 +180,23 @@ def update_service_draft(
         return update_service_draft_record(
             session, system_id, service_id, org_id, body, actor_id=str(user.id)
         )
+    except LookupError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc))
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
+
+
+from app.schemas.systems import HttpHealthConfigIn
+from app.services.systems.lifecycle import configure_http_health
+
+
+@router.put('/{system_id}/services/{service_id}/http-health', response_model=ServiceOut)
+def update_http_health(system_id: int, service_id: int, body: HttpHealthConfigIn,
+                       session: Session = Depends(get_session),
+                       org_id: int = Depends(get_current_org_id),
+                       user: User = Depends(require_operator)):
+    try:
+        return configure_http_health(session, system_id, service_id, org_id, body.config, actor_id=str(user.id))
     except LookupError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc))
     except ValueError as exc:

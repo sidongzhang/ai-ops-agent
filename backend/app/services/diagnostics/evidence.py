@@ -5,6 +5,10 @@ from typing import Any
 
 
 TOOL_LABELS = {
+    'query_resource_overview': '服务资源观测',
+    'query_uploaded_reports': '外部原始报告',
+    'query_mysql_metrics': 'MySQL运行与存储指标',
+    'query_prometheus_metrics': 'Prometheus指标目录与样本',
     "check_service": "健康检查",
     "list_services": "服务列表",
     "investigate": "委派取证（子代理）",

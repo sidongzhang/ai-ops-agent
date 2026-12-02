@@ -1,0 +1,21 @@
+[Unit]
+Description=AIOps worker
+PartOf=aiops.target
+After=aiops-api.service
+Requires=aiops-api.service
+
+[Service]
+Type=simple
+WorkingDirectory=/data/zhangsidong/ai-ops-agent/repo/backend
+EnvironmentFile=/data/zhangsidong/ai-ops-agent/config/app.env
+Environment=PATH=/data/zhangsidong/ai-ops-agent/repo/backend/.venv/bin:/data/zhangsidong/ai-ops-agent/runtime/services/bin:/data/zhangsidong/.local/bin:/usr/bin:/bin
+
+ExecStart=/data/zhangsidong/ai-ops-agent/repo/backend/.venv/bin/celery -A app.workers.celery:celery worker -Q celery --concurrency=2 --loglevel=INFO --hostname=general@%H
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=120
+StandardOutput=append:/data/zhangsidong/ai-ops-agent/logs/worker.log
+StandardError=append:/data/zhangsidong/ai-ops-agent/logs/worker.log
+
+[Install]
+WantedBy=aiops.target

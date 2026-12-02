@@ -4,11 +4,14 @@ A successful invocation does not prove that a model's conclusion is correct. We
 preserve the existing evidence UI and do not enable unbounded model rechecks.
 """
 import re
+import json
 
 
 # A tool attempt alone does not establish evidence or verify a factual claim.
 REPORT_EVIDENCE_TOOLS = frozenset({
-    'query_business_dataset', 'query_business_data',
+    'query_resource_overview',
+    'query_uploaded_reports', 'query_mysql_metrics', 'query_prometheus_metrics',
+    'query_business_dataset', 'query_business_data', 'query_business_mysql',
     'query_prometheus', 'query_prometheus_range',
     'list_services', 'check_service', 'check_container_state',
     'read_logs', 'search_logs', 'read_service_logs', 'search_service_logs',
@@ -66,6 +69,25 @@ def _contains_observation(call):
     that query's empty result; it still cannot establish an unbounded conclusion.
     """
     text = str(call.get('output') or '')
+    if call.get('tool') == 'query_resource_overview':
+        body = text.split('\n', 1)[1] if text.startswith('【外部数据·') and '\n' in text else text
+        try:
+            result = json.JSONDecoder().raw_decode(body.lstrip())[0]
+            return any(o.get('status') == 'available' and o.get('samples')
+                for r in result.get('resources', []) for o in r.get('observations', []))
+        except (ValueError, TypeError, AttributeError):
+            return False
+    if call.get('tool') == 'query_prometheus_metrics':
+        body = text.split('\n', 1)[1] if text.startswith('【外部数据·') and '\n' in text else text
+        try:
+            # Tool output has an untrusted-data closing marker and may have a
+            # cache trailer. Decode the leading object, never interpret trailers.
+            result = json.JSONDecoder().raw_decode(body.lstrip())[0]
+            return result.get('status') == 'samples_available' and any(
+                sample.get('status') in {'current', 'historical'}
+                for row in result.get('rows', []) for sample in row.get('samples', []))
+        except (ValueError, TypeError, AttributeError):
+            return False
     if call.get('tool') in ('query_prometheus', 'query_prometheus_range') and re.search(r'查询[^\n]*无数据|无可用指标|未返回任何指标', text):
         return False
     if call.get('tool') in ('read_logs', 'search_logs', 'read_service_logs', 'search_service_logs') and re.search(r'未配置日志来源|未找到日志|日志来源未配置', text):
@@ -154,6 +176,10 @@ def outcome_for_text(text: str) -> tuple[str, str]:
                         '未找到 Kafka 容器', '未找到 Prometheus 地址', '未找到 Redis 服务',
                         '当前系统未启用', '当前系统未配置', 'docker inspect ')):
         return 'error', 'connector_unavailable'
+    if body.startswith(('报告查询无法确认：', '报告查询尚未配置', '尚未完成Prometheus指标绑定', 'MySQL指标不可用：', '指标查询不可用：', '资源查询不可用：')):
+        return 'error', 'connector_unavailable'
+    if body.startswith('外部业务SQL通道已关闭'):
+        return 'denied', 'external_sql_disabled'
     if body.startswith('命令超时'):
         return 'timeout', 'connector_timeout'
     return 'success', ''

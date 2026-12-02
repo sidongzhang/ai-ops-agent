@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import RestartTargetModal from './RestartTargetModal.vue'
+import HttpHealthModal from './HttpHealthModal.vue'
 
 const props = defineProps({
   systemId: [Number, String],
@@ -16,6 +17,9 @@ const emit = defineEmits(['add-service', 'delete-service', 'test-service', 'enab
 const sectionOpen = ref([])
 const editingTarget=ref(null)
 const targetOpen=ref(false)
+const healthOpen = ref(false)
+const editingHealth = ref(null)
+function configureHealth(service) { editingHealth.value = service; healthOpen.value = true }
 function configureTarget(service){editingTarget.value=service;targetOpen.value=true}
 
 const enabledCount = computed(() => props.services.filter((service) => service.enabled).length)
@@ -88,6 +92,7 @@ function restartHint(service) {
 <template>
   <div class="subsection">
     <RestartTargetModal v-model:open="targetOpen" :system-id="systemId" :service="editingTarget" @saved="emit('target-updated')" />
+    <HttpHealthModal v-model:open="healthOpen" :system-id="systemId" :service="editingHealth" @saved="emit('target-updated')" />
     <a-collapse v-model:activeKey="sectionOpen" ghost expand-icon-position="start" class="subsection-collapse">
       <a-collapse-panel key="main">
         <template #header>
@@ -139,6 +144,7 @@ function restartHint(service) {
                   仍启用监控
                 </a-button>
               </a-popconfirm>
+              <a-button v-if="service.connector === 'http'" size="small" @click="configureHealth(service)">HTTP规则</a-button>
               <a-button v-if="canManageTarget" size="small" @click="configureTarget(service)">重启配置</a-button>
               <a-tooltip v-if="service.enabled" :title="restartHint(service)">
                 <a-button

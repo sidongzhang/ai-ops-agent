@@ -2,12 +2,13 @@
 import { computed, ref } from 'vue'
 import { Modal, message } from 'ant-design-vue'
 import api from '../../../api'
+import { confirmOperation } from '../confirmOperation'
 import UnknownRestartResolution from './UnknownRestartResolution.vue'
 const props = defineProps({ repair: Object, systemId: [Number, String], canApprove: { type: Boolean, default: false } })
 const emit = defineEmits(['updated', 'target'])
 const busy = ref(false)
 const workflow = computed(() => props.repair?.workflow)
-const labels = { pending: '待审批', approved: '执行及回查中', done: '探活通过', unrecovered: '操作完成，探活未通过', rejected: '已拒绝', expired: '申请已过期', invalidated: '配置已变更，请重新申请', unknown: '执行结果未知', error: '执行失败' }
+const labels = { pending: '待确认', approved: '执行及回查中', done: '探活通过', unrecovered: '操作完成，探活未通过', rejected: '已拒绝', expired: '申请已过期', invalidated: '配置已变更，请重新申请', unknown: '执行结果未知', error: '执行失败' }
 const executionLabels={queued:'等待派发',sending:'等待接收确认',accepted:'已接收',executing:'执行中',succeeded:'等待回查',verifying:'核实中',unknown:'执行结果未知',completed:'探活通过',unrecovered:'操作完成，探活未通过',failed:'执行失败',expired:'执行已过期',invalidated:'配置已变更'}
 const statusLabel=computed(()=>executionLabels[workflow.value?.execution?.phase]||labels[workflow.value?.status]||workflow.value?.status)
 async function refresh() {
@@ -20,17 +21,14 @@ async function refresh() {
 async function decide(approved) {
   busy.value = true
   try {
-    const { data } = await api.post(`/systems/${props.systemId}/workflow/${workflow.value.id}/decision`, { approved }, { timeout: 130000 })
+    const data = approved ? await confirmOperation(props.systemId, workflow.value.id) : (await api.post(`/systems/${props.systemId}/workflow/${workflow.value.id}/decision`, { approved: false })).data
+    if (!data) return
     emit('updated', data)
     window.dispatchEvent(new Event('aiops:approvals-changed'))
   } catch (error) { message.error(error?.response?.data?.detail || '结果未确认，请刷新状态；不要重复发起重启'); busy.value = false; await refresh() }
   finally { busy.value = false }
 }
-function confirm() {
-  Modal.confirm({ title: `批准重启 ${workflow.value.target_service}？`,
-    content: workflow.value.proposed_action?.impact || '会中断现有连接和请求。重启无法撤销，也不保证修复根因。',
-    okText: '批准并执行', okType: 'danger', cancelText: '取消', onOk: () => decide(true) })
-}
+function confirm() { return decide(true) }
 </script>
 <template>
   <section v-if="repair && (workflow || repair.options?.length)" class="repair-card" aria-label="修复申请">
@@ -39,7 +37,7 @@ function confirm() {
       <p class="repair-impact">{{ workflow.proposed_action?.impact }}</p>
       <details><summary>操作详情 · #{{ workflow.id }}</summary>
         <p>执行目标：{{ workflow.target_resource }} · {{ workflow.execution_mode === 'local' ? '平台本机' : '远程采集器' }}</p>
-        <p>审批期限：{{ workflow.proposed_action?.execution_policy?.expires_at ? new Date(workflow.proposed_action.execution_policy.expires_at).toLocaleString() : '15分钟' }}</p>
+        <p>确认期限：{{ workflow.proposed_action?.execution_policy?.expires_at ? new Date(workflow.proposed_action.execution_policy.expires_at).toLocaleString() : '15分钟' }}</p>
         <p>验证：{{ workflow.proposed_action?.verification }}</p>
         <p v-if="repair.source_report_id">关联诊断 #{{ repair.source_report_id }}</p>
         <template v-if="workflow.execution">
@@ -54,9 +52,9 @@ function confirm() {
       </details>
       <div class="repair-actions">
         <template v-if="workflow.status === 'pending'">
-          <a-button size="small" danger type="primary" :disabled="busy || !canApprove" @click="confirm">批准执行</a-button>
-          <a-button size="small" :disabled="busy || !canApprove" @click="decide(false)">拒绝</a-button>
-          <small>需要 OPS 审批及该系统重启权限</small>
+          <a-button size="small" danger type="primary" :disabled="busy" @click="confirm">输入密码确认</a-button>
+          <a-button size="small" :disabled="busy" @click="decide(false)">拒绝</a-button>
+          <small>需要此目标及操作的明确授权</small>
         </template>
         <a-button size="small" :loading="busy" @click="refresh">刷新状态</a-button>
       </div>
@@ -65,7 +63,7 @@ function confirm() {
       <pre v-if="workflow.execution_result && workflow.status !== 'pending' && !workflow.execution">{{ workflow.execution_result }}</pre>
     </template>
     <template v-else-if="repair.options?.length">
-      <p>选择服务仅生成待审批申请：</p>
+      <p>选择服务仅生成待确认操作：</p>
       <div class="repair-actions"><a-button v-for="name in repair.options" :key="name" size="small" @click="emit('target', name)">申请重启 {{ name }}</a-button></div>
     </template>
   </section>

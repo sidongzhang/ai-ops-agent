@@ -59,7 +59,7 @@ class Settings(BaseSettings):
     def __repr_args__(self):
         # Pytest, tracebacks and structured logs may repr a settings instance.
         # Preserve normal attribute types; redact only incidental display.
-        sensitive = {'database_url', 'celery_broker_url', 'celery_result_backend', 'mcp_servers', 'metrics_token'}
+        sensitive = {'database_url', 'celery_broker_url', 'celery_result_backend', 'mcp_servers', 'metrics_token', 'operation_issuers'}
         for name, value in super().__repr_args__():
             label = str(name or '')
             hidden = label in sensitive or label.endswith(('_key', '_url')) or any(
@@ -84,6 +84,9 @@ class Settings(BaseSettings):
     cors_origins: str = ""
     # 受信任的反向代理（逗号分隔，支持 CIDR）。只有来自这些地址的请求才采信 X-Forwarded-For。
     trusted_proxies: str = "127.0.0.1,::1"
+
+    # Per-system confirmation signing keys and fixed verification endpoints.
+    operation_issuers: str = "{}"
 
     # Agent 模型（OpenAI 兼容）。推荐新配置：LLM_MODE=api/local。
     pi_price_profile: str = ""
@@ -176,6 +179,10 @@ class Settings(BaseSettings):
 
     # 审计日志保留天数（<=0 关闭清理）。清理在启动时与每 24h 执行一次。
     audit_retention_days: int = 180
+    # 诊断 worker 与 API 之间的内部 RPC（采集器命令桥）。
+    # 诊断任务在 Celery worker 里执行，拿不到 API 进程的 WebSocket，需经此桥转发。
+    internal_rpc_url: str = "http://127.0.0.1:8000"
+    internal_rpc_secret: str = ""
     # 平台自身 /metrics（Prometheus 抓取）。留空 = 匿名可读（仅建议内网）；
     # 设置后要求 Authorization: Bearer <token>。
     metrics_token: str = ""
@@ -222,6 +229,7 @@ class Settings(BaseSettings):
     # 归档附件回传：下载链接对外基址；附件落盘目录（空=repo_root/.dev-stack/artifacts）
     public_base_url: str = "http://localhost"
     diagnosis_artifact_dir: str = ""
+    knowledge_docs_dir: str = ""  # Optional external document directory for deployments
     # 附件下载 token 的有效期（小时）。能力 URL 必须有边界，过期后 404。
     artifact_ttl_hours: int = 168
 

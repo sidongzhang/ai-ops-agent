@@ -122,14 +122,27 @@ def prepare_repair(session: Session, system, question: str, *, actor_id='', chat
     lock_system(session, system.id, system.org_id)
     if chat_id:
         attach_chat(session, system.id, system.org_id, chat_id, question)
+    kind, target = intent
     services = list_enabled_services_for_system(session, system.id)
+    from app.core.shared_path import ensure_shared_path
+    ensure_shared_path()
+    from operation_boundaries import assert_business_target
+    protected = []
+    for service in services:
+        runtime = get_service_runtime(service)
+        try:
+            if runtime['container']: assert_business_target('container', runtime['container'], platform_host=system.local)
+            if runtime['systemd_unit']: assert_business_target('systemd', runtime['systemd_unit'], platform_host=system.local)
+        except PermissionError:
+            protected.append(service)
+    if _named(protected, target): kind = 'protected'
+    services = [service for service in services if service not in protected]
     descriptor = system_to_descriptor(system, services)
     source = session.get(DiagnosisReport, follow_up_report_id) if follow_up_report_id else None
     if source and (source.org_id != system.org_id or source.system_id != system.id or not chat_id or
                    (source.business_context or {}).get('chat_id') != chat_id):
         # Do not expose even existence/content of an out-of-scope source.
         raise LookupError('关联诊断不属于当前对话')
-    kind, target = intent
     if target in ('它', '这个服务', '该服务', '刚才那个', '刚才的服务') or (kind == 'clarify' and not target):
         # Resolve a pronoun only from an explicitly named prior question. Prior
         # model prose is not an authoritative resource selector.
@@ -148,6 +161,9 @@ def prepare_repair(session: Session, system, question: str, *, actor_id='', chat
     answer = '你希望执行什么操作、针对哪个服务？目前支持申请重启已登记的 Docker／systemd 服务。'
     options = candidates or services
     context['repair_request']['options'] = [s.name for s in options if any(get_service_runtime(s).get(k) for k in ('container', 'systemd_unit'))][:12]
+    if kind == 'protected':
+        answer = '该服务属于运维平台自身依赖，只允许只读监控，Agent 不能控制；请由平台维护人员处理。'
+        context['repair_request'].update(kind='blocked', options=[])
     if kind == 'restart' and len(candidates) != 1:
         answer = ('匹配到多个实例，请选择要重启的具体服务。' if candidates else
                   f'没有找到唯一对应的已登记服务“{target}”，请确认具体服务名称。')
@@ -201,7 +217,7 @@ def prepare_repair(session: Session, system, question: str, *, actor_id='', chat
                     output={'service': selected.name, 'action': action_type})
             context['repair_request'].update(kind='proposal', workflow_id=workflow.id, options=[])
             answer = ('该服务的重启申请正在执行，请等待并刷新结果，不会重复下发。' if workflow.status == 'approved' else
-                      f'已创建重启“{selected.name}”的申请，请在下方查看审批和执行状态。执行仍需有权限人员批准。')
+                      f'已创建重启“{selected.name}”的申请，请在下方核对目标并输入本站登录密码确认。执行需要对应操作授权。')
     report = save_diagnosis_report(session, org_id=system.org_id, system_id=system.id,
         user_id=int(actor_id) if str(actor_id).isdigit() else None, report_type='repair_request',
         question=question, answer=answer, external_request_id=external_request_id,

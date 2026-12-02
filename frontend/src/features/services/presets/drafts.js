@@ -1,4 +1,5 @@
 import { PRESET_LABELS, SERVICE_PRESETS } from './metadata'
+import { createHttpHealthDraft } from '../httpHealth'
 
 export function getTargetAddressMeta(isLocal) {
   return isLocal
@@ -21,7 +22,7 @@ export function resolvePresetInput(input, isLocal) {
 }
 
 export function createSystemServiceDraft(preset = 'nginx') {
-  return { name: '', preset, connector: SERVICE_PRESETS[preset]?.connector || 'http', fields: {}, customFields: {} }
+  return { name: '', preset, connector: SERVICE_PRESETS[preset]?.connector || 'http', fields: {}, customFields: {}, httpHealth: createHttpHealthDraft() }
 }
 
 export function createDetailServiceDraft(preset = 'nginx') {
@@ -31,6 +32,7 @@ export function createDetailServiceDraft(preset = 'nginx') {
     connector: SERVICE_PRESETS[preset]?.connector || 'http',
     fields: {},
     customFields: {},
+    httpHealth: createHttpHealthDraft(),
   }
 }
 
@@ -38,6 +40,7 @@ export function syncPresetDraft(draft, options = {}) {
   const preset = SERVICE_PRESETS[draft.preset]
   const previousFields = draft.fields || {}
   draft.connector = preset.connector || 'http'
+  draft.httpHealth = createHttpHealthDraft()
   draft.fields = options.mergeFields ? { ...previousFields } : {}
   if ('customFields' in draft) {
     draft.customFields = {}

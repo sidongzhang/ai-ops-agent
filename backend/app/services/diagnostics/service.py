@@ -54,8 +54,13 @@ def _evidence_sources(steps: str, tool_calls: list[dict]) -> list[str]:
 
 
 from .tool_providers import (
+    _uploaded_report_query,
+    _mysql_metrics_query,
+    _prometheus_metrics_query,
+    _resource_provider,
     _archive_access,
     _business_data_query,
+    _business_mysql_provider,
     _business_dataset_query,
     _code_sandbox,
     _remote_command,
@@ -452,6 +457,7 @@ def complete_diagnosis_report(
     runtime_engine: str = "pydantic",
     interaction_kind: str = "diagnosis",
     chat_context: list | None = None,
+    ops_resources: bool = False,
 ) -> None:
     from app.core.database import engine
     from app.services.diagnostics import cancel_bus
@@ -498,6 +504,7 @@ def complete_diagnosis_report(
                     model_mode=model_mode,
                     model_name=model_name,
                     interaction_kind=interaction_kind, chat_context=chat_context,
+                    ops_resources=ops_resources,
                     on_progress=progress,
                     follow_up_report_id=follow_up_report_id,
                     intent_text=original_question,
@@ -742,6 +749,7 @@ def diagnose_system(
     runtime_engine: str = "pydantic",
     runtime_engine_version: str = "",
     history_schema_version: int = 1,
+    ops_resources: bool = False,
     interaction_kind: str = "diagnosis",
     chat_context: list | None = None,
 ) -> DiagnoseResponse:
@@ -867,7 +875,13 @@ def diagnose_system(
                 items = collect_health(descriptor)
             if not items:
                 return None
-            return [i.get("name") for i in (items or []) if isinstance(i, dict) and not i.get("ok")]
+            names = {s.get("name") for s in descriptor.get("services", []) if s.get("name")}
+            return [
+                i.get("name")
+                for i in (items or [])
+                if isinstance(i, dict) and not i.get("ok")
+                and (not names or i.get("name") in names)
+            ]
         except Exception:  # noqa: BLE001
             return None
 
@@ -906,6 +920,11 @@ def diagnose_system(
             remote_command=health_remote,
             business_data_query=_business_data_query(session, system, org_id, actor_id),
             business_dataset_query=dataset_query,
+            business_mysql_query=_business_mysql_provider(system, org_id, actor_id),
+            uploaded_report_query=_uploaded_report_query(system, org_id),
+            mysql_metrics_query=_mysql_metrics_query(system, org_id),
+            prometheus_metrics_query=_prometheus_metrics_query(system, org_id),
+            resource_query=_resource_provider(system.id, org_id, cancel_token) if ops_resources else None,
             archive_list=archive_list,
             archive_read=archive_read,
             archive_fetch=archive_fetch,

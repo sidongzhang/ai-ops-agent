@@ -1,0 +1,187 @@
+{
+  "schema_version": "production-weekly.v2",
+  "request_id": "example-weekly-20261101-2000",
+  "system_code": "example-system",
+  "environment": "TEST",
+  "report_type": "WEEKLY",
+  "generated_at": "2026-11-01T20:00:05+08:00",
+  "window": {
+    "start": "2026-10-25T20:00:00+08:00",
+    "end": "2026-11-01T20:00:00+08:00",
+    "timezone": "Asia/Shanghai",
+    "interval": "[start,end)",
+    "status_basis": "AT_SNAPSHOT"
+  },
+  "data": {
+    "process_counts": {
+      "active_in_window": 2,
+      "started_in_window": 2,
+      "ended_in_window": 2,
+      "referenced_only": 0,
+      "by_kind": {
+        "SEARCH": 1,
+        "COMPLETE_ANALYSIS": 1
+      },
+      "by_snapshot_state": {
+        "RUNNING": 0,
+        "COMPLETED": 2,
+        "SUSPENDED": 0,
+        "TERMINATED": 0,
+        "FAILED": 0,
+        "UNKNOWN": 0
+      }
+    },
+    "run_counts": {
+      "distinct_related_runs": 1
+    },
+    "processes": [
+      {
+        "process_instance_id": "example-search-001",
+        "process_definition_key": "SVOM_REAL_Search",
+        "process_kind": "SEARCH",
+        "run_id": "example-run-001",
+        "source_run_id": null,
+        "start_type": "AUTO",
+        "search_type": "BLIND",
+        "satellite_ids": [
+          "GBM",
+          "GECAM-B",
+          "GRM"
+        ],
+        "hour_keys": [
+          "2026102910"
+        ],
+        "start_stage": "SEARCH",
+        "started_at": "2026-10-29T18:01:00+08:00",
+        "ended_at": "2026-10-29T18:02:00+08:00",
+        "state": "COMPLETED",
+        "selection_reason": "ACTIVE_IN_WINDOW",
+        "tcat_ids": [
+          "example-tcat-001"
+        ],
+        "search_outcome": "CANDIDATES_FOUND"
+      },
+      {
+        "process_instance_id": "example-analysis-001",
+        "process_definition_key": "SVOM_REAL_Analysis",
+        "process_kind": "COMPLETE_ANALYSIS",
+        "run_id": "example-run-001",
+        "source_run_id": null,
+        "start_type": "AUTO",
+        "search_type": "BLIND",
+        "satellite_ids": [
+          "GBM",
+          "GECAM-B",
+          "GRM"
+        ],
+        "hour_keys": [
+          "2026102910"
+        ],
+        "start_stage": "CUT",
+        "started_at": "2026-10-29T18:02:00+08:00",
+        "ended_at": "2026-10-29T18:05:00+08:00",
+        "state": "COMPLETED",
+        "selection_reason": "ACTIVE_IN_WINDOW",
+        "tcat_ids": [
+          "example-tcat-001"
+        ],
+        "search_outcome": "NOT_APPLICABLE"
+      }
+    ],
+    "tcat_counts": {
+      "distinct_related_tcats": 1,
+      "run_tcat_relations": 1,
+      "search_processes_without_linked_tcat": 0
+    },
+    "tcats": [
+      {
+        "tcat_id": "example-tcat-001",
+        "triggered_at": "2026-10-29T10:01:30Z",
+        "ra_deg": 70.71,
+        "dec_deg": -69.42,
+        "error_radius_deg": 0.32,
+        "is_pseudo": false,
+        "data_origin": "MOCK"
+      }
+    ],
+    "process_tcat_links": [
+      {
+        "process_instance_id": "example-search-001",
+        "run_id": "example-run-001",
+        "run_tcat_record_id": "example-link-001",
+        "tcat_id": "example-tcat-001",
+        "relation": "SEARCH_OUTPUT"
+      },
+      {
+        "process_instance_id": "example-analysis-001",
+        "run_id": "example-run-001",
+        "run_tcat_record_id": "example-link-001",
+        "tcat_id": "example-tcat-001",
+        "relation": "ANALYSIS_INPUT"
+      }
+    ],
+    "incident_counts": {
+      "occurred_in_window": 1,
+      "open_at_snapshot": 0,
+      "by_reporting_state": {
+        "NOT_REQUESTED": 0,
+        "PENDING": 0,
+        "ACCEPTED": 1,
+        "FAILED": 0,
+        "UNKNOWN": 0
+      }
+    },
+    "incidents": [
+      {
+        "incident_id": "example-incident-001",
+        "type": "COMPONENT_FAILED",
+        "severity": "ERROR",
+        "occurred_at": "2026-10-29T18:03:00+08:00",
+        "last_seen_at": "2026-10-29T18:03:00+08:00",
+        "resolved_at": "2026-10-29T18:04:00+08:00",
+        "state": "RESOLVED",
+        "process_instance_id": "example-analysis-001",
+        "run_id": "example-run-001",
+        "tcat_id": "example-tcat-001",
+        "execution_id": "example-execution-001",
+        "service_id": "svom-grb-location",
+        "stage": "LOCATION",
+        "attempt_no": 1,
+        "error_code": "PROCESS_EXIT_NONZERO",
+        "exit_code": 1,
+        "evidence": [
+          {
+            "source_table": "general_component_execution",
+            "record_key": "example-execution-001",
+            "field": "exit_code",
+            "observed_value": 1
+          }
+        ],
+        "reporting": {
+          "state": "ACCEPTED",
+          "diagnosis_state": "UNKNOWN",
+          "attempts": [
+            {
+              "request_id": "example-error-001",
+              "attempt_no": 1,
+              "sent_at": "2026-10-29T18:03:05+08:00",
+              "http_status": 202,
+              "remote_message_id": "example-message-001",
+              "accepted_at": "2026-10-29T18:03:06+08:00",
+              "error_code": null
+            }
+          ]
+        }
+      }
+    ],
+    "data_quality": {
+      "complete": false,
+      "truncated": false,
+      "snapshot_at": "2026-11-01T20:00:03+08:00",
+      "issues": [
+        "仅用于周报传输格式验证，沿用日报构造明细，不代表完整一周数据"
+      ],
+      "example_only": true
+    }
+  }
+}

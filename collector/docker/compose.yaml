@@ -1,0 +1,29 @@
+services:
+  collector:
+    build:
+      context: .
+      dockerfile: collector/Dockerfile
+    image: aiops-collector:0.3.6
+    restart: unless-stopped
+    environment:
+      PLATFORM_URL: ${PLATFORM_URL:?请保留下载包中的平台地址}
+      COLLECTOR_KEY_FILE: /run/aiops/secrets/collector_key
+      COLLECTOR_WS: "true"
+      COLLECTOR_INTERVAL: "30"
+      AIOPS_EXECUTION_STATE_DIR: /var/lib/aiops-executions
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ./secrets:/run/aiops/secrets:ro
+      - collector-state:/var/lib/aiops-executions
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks:
+      monitored:
+        ipv4_address: ${COLLECTOR_IP:?请填写对方分配的采集器IP}
+networks:
+  monitored:
+    external: true
+    name: ${COLLECTOR_NETWORK:?请填写对方现有Docker网络}
+volumes:
+  collector-state:
+    name: aiops-collector-${COLLECTOR_ID:?请保留下载包中的采集器编号}-state

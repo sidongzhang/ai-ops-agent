@@ -12,6 +12,7 @@ from .agent.workflows.runner import init_persistent_checkpointer, shutdown_check
 from .api import ROUTERS
 from .core.config import settings
 from .core.database import init_db
+from .core.report_limits import ReportSizeLimit
 
 # uvicorn 会先配置自己的日志，root logger 上已有 handler 时 basicConfig 是空操作，
 # 导致应用层 log.info（诊断耗时、token、缓存命中、工具链路）全部被吞掉。
@@ -187,6 +188,7 @@ app = FastAPI(
 # 鉴权走 Authorization Bearer，不依赖 Cookie：默认放开来源但不允许凭证。
 # 配置了 CORS_ORIGINS（逗号分隔）后收敛到白名单，并允许 credentials。
 _cors_origins = [item.strip() for item in (settings.cors_origins or "").split(",") if item.strip()]
+app.add_middleware(ReportSizeLimit)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins or ["*"],
@@ -202,3 +204,12 @@ for router in ROUTERS:
 @app.get("/healthz", tags=["meta"])
 def healthz():
     return {"status": "ok"}
+
+
+# Validation errors must not echo password/proof inputs back to browsers or logs.
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+@app.exception_handler(RequestValidationError)
+async def safe_validation_error(request, exc):
+    errors = [{'loc': error.get('loc'), 'msg': error.get('msg'), 'type': error.get('type')} for error in exc.errors()]
+    return JSONResponse(status_code=422, content={'detail': errors})

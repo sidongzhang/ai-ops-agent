@@ -12,7 +12,9 @@ from .gateway import RunScope, ToolGateway
 from .catalog import tool_catalog
 
 PI_READ_TOOLS = frozenset(('list_services', 'check_service', 'check_container_state', 'read_logs',
-                          'search_logs', 'query_prometheus', 'run_kafka_command', 'run_redis_command', 'search_knowledge_base'))
+                          'query_resource_overview',
+                          'search_logs', 'query_prometheus', 'query_prometheus_metrics', 'query_mysql_metrics', 'query_uploaded_reports',
+                          'run_kafka_command', 'run_redis_command', 'search_knowledge_base'))
 
 
 @dataclass

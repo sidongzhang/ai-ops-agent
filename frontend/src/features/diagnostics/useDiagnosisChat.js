@@ -1,3 +1,4 @@
+import { confirmOperation } from './confirmOperation'
 import { nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { message } from 'ant-design-vue'
 import api from '../../api'
@@ -577,10 +578,9 @@ export function useDiagnosisChat(systemId) {
     const msg = messages.value[msgIndex]
     if (!msg || msg.role !== 'action') return
     try {
-      const { data } = await api.post(
-        `/systems/${systemId}/workflow/${msg.wfId}/decision`,
-        { approved: approve },
-      )
+      const data = approve ? await confirmOperation(systemId, msg.wfId) :
+        (await api.post(`/systems/${systemId}/workflow/${msg.wfId}/decision`, { approved: false })).data
+      if (!data) return
       messages.value[msgIndex] = { ...msg, status: data.status, result: data.execution_result || '' }
       window.dispatchEvent(new Event('aiops:approvals-changed'))
     } catch (error) {

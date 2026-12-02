@@ -18,7 +18,7 @@ from app.schemas import WorkflowDecision, WorkflowOut, WorkflowStart
 from app.schemas.workflows import WorkflowPageOut
 from app.services.descriptors.builder import system_to_descriptor
 from app.services.audit import record_audit_event
-from app.services.systems.restart import annotate_restart_action, has_restart_permission
+from app.services.systems.restart import annotate_restart_action
 from app.services.systems.service import require_system
 from app.services.workflows.actions import list_action_catalog, normalize_action
 from app.models.systems import MonitoredSystem
@@ -66,11 +66,19 @@ def to_workflow_out(workflow: ActionWorkflow, *, system_name: str = "") -> Workf
 def _apply_action_metadata(workflow: ActionWorkflow, descriptor: dict, proposed_action: dict) -> None:
     enriched = annotate_restart_action(descriptor, proposed_action)
     enriched = normalize_action(enriched, descriptor=descriptor)
+    if enriched.get('type') == 'run_redis_command':
+        import hashlib
+        services = [item for item in descriptor.get('services', []) if item.get('name') == enriched.get('service')]
+        if len(services) == 1:
+            from app.core.security import decrypt_sensitive_fields
+            config = decrypt_sensitive_fields(services[0].get('config') or {})
+            enriched['execution_policy'] = {**enriched.get('execution_policy', {}),
+                'target_binding': hashlib.sha256(json.dumps(config, sort_keys=True, ensure_ascii=False).encode()).hexdigest()}
     workflow.proposed_action = enriched
     workflow.target_service = str(enriched.get("service", "") or "")
     workflow.target_resource = str(enriched.get("target_resource", "") or "")
     workflow.execution_mode = str(enriched.get("execution_mode", "") or "")
-    if enriched.get('type') in ('restart_container','restart_systemd'):
+    if enriched.get('type') in ('restart_container','restart_systemd') and enriched.get('restart_ready'):
         from datetime import timedelta
         from app.services.workflows.conversation import binding, APPROVAL_SECONDS
         policy=dict(enriched.get('execution_policy') or {})
@@ -241,7 +249,7 @@ def get_workflow(session: Session, system_id: int, workflow_id: int, org_id: int
 
 async def decide_workflow(
     session: Session, system_id: int, workflow_id: int, org_id: int,
-    body: WorkflowDecision, current_user: User,
+    body: WorkflowDecision, current_user: User | None,
 ) -> WorkflowOut:
     """The DB claim owns execution authority; HTTP retries never resend writes."""
     import asyncio
@@ -250,6 +258,21 @@ async def decide_workflow(
     from app.services.workflows.conversation import (
         APPROVAL_SECONDS, EXECUTION_SECONDS, binding, stamp, recover_stale_execution,
     )
+    from app.services.workflows.confirmation import password_check, confirm, permits, ACTIONS
+    if current_user is not None and body.proof:
+        raise PermissionError('OPS 入口不接受外部确认凭据')
+    if current_user is None and (not body.approved or not body.proof):
+        raise PermissionError('缺少外部单次操作确认')
+    if current_user is not None:
+        preflight = get_workflow_for_org(session, workflow_id, system_id, org_id)
+        if not preflight:
+            raise LookupError('工作流不存在')
+        preliminary_system = require_system(session, system_id, org_id)
+        may_cancel = not body.approved and (current_user.role == 'owner' or preflight.requested_by_user_id == current_user.id)
+        if not may_cancel and not permits(preliminary_system, current_user, preflight.proposed_action):
+            raise PermissionError('未获得该目标及操作的明确授权')
+        if body.approved:
+            password_check(session, current_user, body.password)
     # Serialize approval claims for the same system as well as each workflow.
     # This prevents two different proposals restarting the same target together.
     from app.services.diagnostics.chats import lock_system
@@ -259,13 +282,21 @@ async def decide_workflow(
         raise LookupError("工作流不存在")
     system = require_system(session, system_id, org_id)
     # The service enforces roles too, so direct callers cannot bypass the route.
-    if current_user.org_id != org_id or current_user.role not in {"owner", "operator"}:
-        raise PermissionError("当前账号没有审批权限")
+    if current_user is not None and current_user.org_id != org_id:
+        raise PermissionError("当前账号无权操作此系统")
     action = dict(workflow.proposed_action or {})
     restart = action.get("type") in ("restart_container", "restart_systemd")
-    if restart and not has_restart_permission(current_user, system):
-        raise PermissionError("当前用户没有该系统的重启权限")
+    may_cancel = current_user is not None and not body.approved and (current_user.role == 'owner' or workflow.requested_by_user_id == current_user.id)
+    if current_user is not None and not may_cancel and not permits(system, current_user, action):
+        raise PermissionError("未获得该目标及操作的明确授权")
+    if body.approved and current_user is not None and action.get('type') in ACTIONS:
+        from app.services.workflows.confirmation import binding as confirmation_binding
+        if body.binding != confirmation_binding(workflow):
+            raise ValueError('操作目标或参数已变化，请重新打开确认框')
     recover_stale_execution(session, workflow)
+    if workflow.status != 'pending' and current_user is not None:
+        return to_workflow_out(workflow, system_name=system.name)
+    confirmation = await confirm(session, workflow, system, current_user, proof=body.proof) if body.approved and action.get('type') in ACTIONS else None
     if workflow.status != "pending":
         # Return the existing decision/result, including execution unknown. No
         # graph resume and no command dispatch on a replay.
@@ -276,6 +307,11 @@ async def decide_workflow(
     state, result = ("approved", "等待执行方确认") if body.approved else ("rejected", body.reason or "用户拒绝")
     descriptor = system_to_descriptor(system, list_enabled_services_for_system(session, system_id))
     if body.approved:
+        if restart and action.get('restart_ready') is False:
+            raise PermissionError(action.get('restart_blocker') or '此目标不允许控制')
+        if action.get('type') == 'run_redis_command':
+            from app.services.workflows.confirmation import validate_redis_target
+            validate_redis_target(session, workflow, system)
         if now >= expires:
             state, result = "expired", "审批申请已超过15分钟，请重新提交，不会执行。"
         elif restart:
@@ -298,7 +334,7 @@ async def decide_workflow(
         action["execution_policy"] = policy
     values = {"status": state, "execution_result": result, "updated_at": now}
     if state == "approved":
-        values.update(approved_by_user_id=current_user.id, approved_at=now, proposed_action=action)
+        values.update(approved_by_user_id=current_user.id if current_user else None, approved_at=now, proposed_action=action)
     changed = session.execute(update(ActionWorkflow).where(ActionWorkflow.id == workflow.id,
         ActionWorkflow.org_id == org_id, ActionWorkflow.system_id == system_id,
         ActionWorkflow.status == "pending").values(**values)).rowcount
@@ -311,7 +347,7 @@ async def decide_workflow(
         from app.services.workflows.reliable import prepare
         execution_id=prepare(session,workflow,descriptor)
     record_audit_event(session, org_id=org_id, system_id=system_id, actor_type="user",
-        actor_id=str(current_user.id), event_type=f"workflow.{state}", target_type="workflow",
+        actor_id=str(current_user.id) if current_user else "svom:" + confirmation.actor_id, event_type=f"workflow.{state}", target_type="workflow",
         target_id=str(workflow.id), status=state, input={"approved": body.approved},
         output={"service": workflow.target_service, "reason": result})
     session.commit()
@@ -345,6 +381,9 @@ async def decide_workflow(
 
     async def execute():
         try:
+            from app.services.workflows.confirmation import validate_dispatch
+            if action.get('type') in ACTIONS:
+                await validate_dispatch(session, workflow, system)
             if policy.get("prepared"):
                 from app.agent.workflows.runner import execute_prepared_workflow
                 await asyncio.wait_for(execute_prepared_workflow(

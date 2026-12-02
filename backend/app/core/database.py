@@ -85,7 +85,12 @@ def init_db():
     from app.services.incidents.service import backfill_incidents
 
     with Session(engine) as session:
+        from app.services.workflows.confirmation import migrate_explicit_grants, migrate_unsent_confirmations
+        migrate_explicit_grants(session)
+        migrate_unsent_confirmations(session)
         backfill_incidents(session)
+        from app.services.external_reports import backfill
+        backfill(session)
 
 
 def _run_alembic_upgrade() -> None:

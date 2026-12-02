@@ -1,0 +1,18 @@
+[Unit]
+Description=AIOps redis
+PartOf=aiops.target
+
+[Service]
+Type=simple
+WorkingDirectory=/data/zhangsidong/ai-ops-agent/repo/backend
+Environment=PATH=/data/zhangsidong/ai-ops-agent/repo/backend/.venv/bin:/data/zhangsidong/ai-ops-agent/runtime/services/bin:/data/zhangsidong/.local/bin:/usr/bin:/bin
+
+ExecStart=/data/zhangsidong/ai-ops-agent/runtime/services/bin/redis-server /data/zhangsidong/ai-ops-agent/config/redis.conf
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=120
+StandardOutput=append:/data/zhangsidong/ai-ops-agent/logs/redis.log
+StandardError=append:/data/zhangsidong/ai-ops-agent/logs/redis.log
+
+[Install]
+WantedBy=aiops.target

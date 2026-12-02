@@ -1,4 +1,5 @@
 FROM python:3.12-slim
+LABEL aiops.role="control-plane"
 
 WORKDIR /app
 

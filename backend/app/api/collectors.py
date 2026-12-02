@@ -56,7 +56,11 @@ def download_collector_bundle(
     user = Depends(require_operator),
 ):
     try:
-        bundle = build_collector_bundle(
+        builder = build_collector_bundle
+        if body.target == 'docker':
+            from ..services.collectors.docker_bundle import build
+            builder = build
+        bundle = builder(
             session,
             system_id,
             collector_id,
@@ -73,5 +77,8 @@ def download_collector_bundle(
     return Response(
         content=bundle,
         media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="collector-{collector_id}.zip"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="collector-{"docker" if body.target == "docker" else "windows-x64-py312"}-{collector_id}.zip"',
+            "Cache-Control": "no-store",
+        },
     )

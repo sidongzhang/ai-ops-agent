@@ -8,11 +8,17 @@ from pydantic import ConfigDict, create_model
 
 EVIDENCE_TOOLS = frozenset(('list_services', 'check_service', 'check_container_state', 'read_logs', 'search_logs', 'query_prometheus', 'run_kafka_command', 'run_redis_command', 'query_business_data', 'query_business_dataset'))
 TOOL_CLASSES = {
+    'query_business_mysql': 'business',
+    'query_resource_overview': 'metrics',
+    'query_uploaded_reports': 'business',
+    'query_mysql_metrics': 'metrics',
+    'query_prometheus_metrics': 'metrics',
     **dict.fromkeys(('list_services', 'check_service', 'check_container_state', 'read_logs', 'search_logs'), 'health'),
     **dict.fromkeys(('query_prometheus', 'run_kafka_command', 'run_redis_command', 'investigate', 'consult_specialists', 'mcp_call'), 'metrics'),
     **dict.fromkeys(('query_business_data', 'query_business_dataset', 'list_archive_files', 'read_archive_file', 'fetch_archive_file', 'run_python_analysis'), 'business'),
     **dict.fromkeys(('get_service_topology', 'analyze_root_cause', 'recent_changes', 'search_knowledge_base', 'load_runbook', 'mcp_list_tools'), 'static'),
 }
+EVIDENCE_TOOLS = EVIDENCE_TOOLS | {'query_business_mysql', 'query_uploaded_reports', 'query_mysql_metrics', 'query_prometheus_metrics', 'query_resource_overview'}
 
 
 @dataclass(frozen=True)

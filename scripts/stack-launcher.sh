@@ -53,8 +53,14 @@ if [ -z "${ALGP_SYSTEM_TOKEN:-}" ] && [ -f "$ROOT/.env" ]; then
   ALGP_SYSTEM_TOKEN="$(sed -n 's/^ALGP_SYSTEM_TOKEN=//p' "$ROOT/.env" | tail -1)"
 fi
 export ALGP_SYSTEM_TOKEN="${ALGP_SYSTEM_TOKEN:-}"
+if [ -z "${AIOPS_OPERATION_SECRET:-}" ] && [ -f "$ROOT/.env" ]; then
+  AIOPS_OPERATION_SECRET="$(sed -n 's/^AIOPS_OPERATION_SECRET=//p' "$ROOT/.env" | tail -1 | tr -d "\"'")"
+fi
+export AIOPS_OPERATION_SECRET="${AIOPS_OPERATION_SECRET:-}"
 # 设为 0 可跳过 ollama（省内存）
 export STACK_OLLAMA="${STACK_OLLAMA:-1}"
+# 设为 0 只启动 AIOps 平台（跳过 SVOM / ALGP / HXMT 及其专属中间件）
+export STACK_SCHOOL="${STACK_SCHOOL:-1}"
 
 P_BACKEND=8000
 P_FRONTEND=5173
@@ -210,20 +216,26 @@ start_docker() {
   fi
   ok "platform-db (pgvector) 已启动"
 
-  say "  → 启动 algp 中间件 (mysql:3307 / rabbitmq:5672)…"
-  for c in algp-mysql algp-rabbitmq; do
-    if docker inspect "$c" >/dev/null 2>&1; then
-      docker start "$c" >/dev/null 2>&1 || true
-    else
-      ensure_algp_container "$c"
-    fi
-  done
-  ok "algp 中间件已启动"
+  if [ "$STACK_SCHOOL" = "1" ]; then
+    say "  → 启动 algp 中间件 (mysql:3307 / rabbitmq:5672)…"
+    for c in algp-mysql algp-rabbitmq; do
+      if docker inspect "$c" >/dev/null 2>&1; then
+        docker start "$c" >/dev/null 2>&1 || true
+      else
+        ensure_algp_container "$c"
+      fi
+    done
+    ok "algp 中间件已启动"
+  else
+    say "  - 已按 STACK_SCHOOL=0 跳过 algp 中间件"
+  fi
 
   wait_port 3306 "aiops MySQL" 60
   wait_port 6379 "Redis" 60
   wait_port 5432 "Postgres 平台库" 90
-  wait_port 3307 "algp MySQL" 90
+  if [ "$STACK_SCHOOL" = "1" ]; then
+    wait_port 3307 "algp MySQL" 90
+  fi
 }
 
 stop_docker() {
@@ -258,7 +270,7 @@ start_apps() {
   if [ -f "$collector_key_file" ]; then
     start_service collector-algp "$ROOT" \
       "backend/.venv/bin/python collector/run.py" \
-      "export PLATFORM_URL='http://127.0.0.1:$P_BACKEND' COLLECTOR_KEY='$(cat "$collector_key_file")' COLLECTOR_INTERVAL=30 AIOPS_EXECUTION_STATE_DIR='$RUN_DIR/executions';"
+      "export PLATFORM_URL='http://127.0.0.1:$P_BACKEND' COLLECTOR_KEY='$(cat "$collector_key_file")' COLLECTOR_INTERVAL=30 AIOPS_CONTROL_PLANE_HOST=1 AIOPS_EXECUTION_STATE_DIR='$RUN_DIR/executions';"
   else
     warn "跳过采集器：缺 $collector_key_file"
   fi
@@ -280,6 +292,15 @@ start_apps() {
 
 start_algp() {
   step "[3/4] algp + svom + hxmt"
+  # Run an immutable snapshot: Maven may replace target/algp.jar during development.
+  local jar_source="$ALGP_DIR/algp-web/target/algp.jar" jar_hash release_jar
+  jar_hash="$(shasum -a 256 "$jar_source" | awk '{print $1}')"
+  [ -n "$jar_hash" ] || { bad "ALGP JAR 不存在或无法读取"; return 1; }
+  mkdir -p "$RUN_DIR/releases"
+  release_jar="$RUN_DIR/releases/algp-${jar_hash:0:16}.jar"
+  if [ ! -f "$release_jar" ]; then
+    cp "$jar_source" "$release_jar.tmp.$$" && mv "$release_jar.tmp.$$" "$release_jar" || return 1
+  fi
   local jenv="export JAVA_HOME='$JAVA_HOME' PATH='$JAVA_HOME/bin:/opt/homebrew/bin:/usr/bin:/bin';"
   local ds="--spring.datasource.dynamic.datasource.master.url='jdbc:mysql://127.0.0.1:3307/algp?useUnicode=true&characterEncoding=UTF-8&zeroDateTimeBehavior=convertToNull&useSSL=false&serverTimezone=GMT%2B8&allowPublicKeyRetrieval=true' --spring.datasource.dynamic.datasource.master.username=root --spring.datasource.dynamic.datasource.master.password=root"
 
@@ -288,8 +309,8 @@ start_algp() {
   fi
 
   start_service algp-backend "$ALGP_DIR" \
-    "java --add-opens=java.base/java.lang=ALL-UNNAMED -jar algp-web/target/algp.jar --spring.profiles.active=dev $ds" \
-    "$jenv export AIOPS_BASE_URL='http://127.0.0.1:$P_BACKEND' AIOPS_SYSTEM_CODE='algp' AIOPS_TOKEN='${ALGP_SYSTEM_TOKEN:-}';"
+    "java --add-opens=java.base/java.lang=ALL-UNNAMED -jar '$release_jar' --spring.profiles.active=dev $ds" \
+    "$jenv export AIOPS_BASE_URL='http://127.0.0.1:$P_BACKEND' AIOPS_SYSTEM_CODE='algp' AIOPS_TOKEN='${ALGP_SYSTEM_TOKEN:-}' AIOPS_OPERATION_SECRET='${AIOPS_OPERATION_SECRET:-}';"
   wait_port "$P_ALGP" "algp 后端" 150
 
   start_service hxmt-worker "$HXMT_DIR" \
@@ -412,7 +433,9 @@ show_links() {
 
   say ""
   say "${B}公网访问${N} ${D}(cloudflared 隧道)${N}"
-  local order="80 8000 9037 9084 8096 5173" pr lp lh
+  local order="80 8000" pr lp lh
+  [ "$STACK_SCHOOL" = "1" ] && order="$order 9037 9084 8096"
+  order="$order 5173"
   for pr in $order; do
     while read -r lp lh; do
       if [ "$lp" = "$pr" ]; then
@@ -445,9 +468,13 @@ status() {
   check "$P_FRONTEND" "前端 Vite"
   check "$P_CADDY"    "Caddy 网关"
   check 5432          "Postgres 平台库"
-  check "$P_ALGP"     "algp 后端"
-  check "$P_SVOM"     "svom 前端"
-  check "$P_HXMT"     "hxmt-worker"
+  if [ "$STACK_SCHOOL" = "1" ]; then
+    check "$P_ALGP"     "algp 后端"
+    check "$P_SVOM"     "svom 前端"
+    check "$P_HXMT"     "hxmt-worker"
+  else
+    say "  ${D}（STACK_SCHOOL=0：未启动 SVOM / ALGP / HXMT）${N}"
+  fi
   say ""
   say "${B}===== Docker =====${N}"
   if docker info >/dev/null 2>&1; then
@@ -527,7 +554,9 @@ do_up() {
   fi
   ok "依赖和控制台页面已更新；数据库升级前备份已检查"
   start_apps
-  start_algp
+  if [ "$STACK_SCHOOL" = "1" ]; then
+    start_algp
+  fi
   start_launchd
 
   status

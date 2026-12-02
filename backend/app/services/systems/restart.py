@@ -8,10 +8,7 @@ from app.services.realtime.websocket import manager
 
 
 def build_default_restart_policy(owner_user_id: int | None = None) -> dict[str, Any]:
-    policy = {"authorized_user_ids": []}
-    if owner_user_id is not None:
-        policy["authorized_user_ids"] = [owner_user_id]
-    return policy
+    return {"authorized_user_ids": [], "operation_grants": [], "operation_grants_version": 1}
 
 
 def normalize_restart_policy(system: MonitoredSystem) -> dict[str, Any]:
@@ -28,10 +25,9 @@ def can_manage_restart_policy(user: User, system: MonitoredSystem) -> bool:
 def has_restart_permission(user: User, system: MonitoredSystem) -> bool:
     if user.org_id != system.org_id:
         return False
-    if user.role == "owner":
-        return True
-    policy = normalize_restart_policy(system)
-    return user.id in policy["authorized_user_ids"]
+    from app.services.workflows.confirmation import policy
+    return any(str(g.get('user_id')) == str(user.id) and g.get('action_type') in
+        ('restart_container', 'restart_systemd') for g in policy(system))
 
 
 def get_service_runtime(service: dict | Service) -> dict[str, str]:
@@ -49,13 +45,23 @@ def list_restartable_services(services: list[dict | Service]) -> list[dict[str, 
         name = service.name if isinstance(service, Service) else str(service.get("name", ""))
         runtime = get_service_runtime(service)
         target_type = "container" if runtime["container"] else "systemd" if runtime["systemd_unit"] else ""
+        blocked = ''
+        if target_type:
+            try:
+                from app.core.shared_path import ensure_shared_path
+                ensure_shared_path()
+                from operation_boundaries import assert_business_target
+                assert_business_target(target_type, runtime['container'] or runtime['systemd_unit'])
+            except PermissionError as exc:
+                blocked = str(exc)
         items.append(
             {
                 "name": name,
                 "container": runtime["container"],
                 "systemd_unit": runtime["systemd_unit"],
                 "target_type": target_type,
-                "restartable": bool(target_type),
+                "restartable": bool(target_type) and not blocked,
+                "reason": blocked,
             }
         )
     return items
@@ -100,6 +106,13 @@ def resolve_registered_restart_target(descriptor: dict, action: dict) -> dict[st
     container = str(action.get("args", {}).get("container", "") or "").strip()
     unit = str(action.get("args", {}).get("unit", "") or "").strip()
     action_type = action.get("type", "restart_container")
+    from app.core.shared_path import ensure_shared_path
+    ensure_shared_path()
+    from operation_boundaries import assert_business_target
+    if container:
+        assert_business_target('container', container, platform_host=bool(descriptor.get('local')))
+    if unit:
+        assert_business_target('systemd', unit, platform_host=bool(descriptor.get('local')))
     if not service_name:
         raise RuntimeError("未指定服务名，无法执行重启")
     if action_type == "restart_systemd" and not unit:
@@ -160,7 +173,7 @@ def annotate_restart_action(descriptor: dict, action: dict) -> dict[str, Any]:
         else:
             enriched["args"]["container"] = target["container"]
             enriched["target_resource"] = target["container"]
-    except RuntimeError as exc:
+    except (RuntimeError, PermissionError) as exc:
         enriched["execution_mode"] = "local" if descriptor.get("local") else "collector"
         enriched["restart_ready"] = False
         enriched["restart_blocker"] = str(exc)

@@ -2,197 +2,53 @@
 import { computed, onMounted, ref } from 'vue'
 import { message } from 'ant-design-vue'
 import api from '../../../api'
-
-const props = defineProps({
-  systemId: { type: String, required: true },
-  restartCapability: { type: Object, default: null },
-})
-
-const loading = ref(false)
-const saving = ref(false)
-const policy = ref(null)
-const orgUsers = ref([])
-const selectedUserIds = ref([])
-
-const canManage = computed(() => Boolean(policy.value?.can_manage))
-const hasPermission = computed(() => Boolean(policy.value?.has_permission))
-const restartableCount = computed(() => (
-  props.restartCapability?.services?.filter((item) => item.restartable).length || 0
-))
-
-const userOptions = computed(() => orgUsers.value.map((user) => ({
-  value: user.id,
-  label: `${user.email}${user.role === 'owner' ? ' · owner' : ''}`,
-})))
-
-async function loadPolicy() {
-  loading.value = true
-  try {
-    const requests = [
-      api.get(`/systems/${props.systemId}/restart-policy`),
-    ]
-    if (!orgUsers.value.length) {
-      requests.push(api.get('/auth/users'))
-    }
-    const [{ data: policyData }, usersResp] = await Promise.all(requests)
-    policy.value = policyData
-    selectedUserIds.value = [...(policyData.authorized_user_ids || [])]
-    if (usersResp?.data) orgUsers.value = usersResp.data
-  } catch (error) {
-    message.error(error?.response?.data?.detail || '重启策略加载失败')
-  } finally {
-    loading.value = false
-  }
+const props = defineProps({ systemId: { type: String, required: true }, restartCapability: Object })
+const state = ref({ grants: [], services: [], actions: [], can_manage: false })
+const users = ref([])
+const busy = ref(false)
+const selectedUser = ref()
+const selectedTarget = ref('*')
+const selectedAction = ref('restart_container')
+const labels = { restart_container: '重启容器', restart_systemd: '重启 systemd', run_redis_command: '受控 Redis 运维命令' }
+const targets = computed(() => [{ value: '*', label: '整个系统（明确授予所有已登记目标）' }, ...state.value.services.map((s, i) => ({ value: String(i), label: `${s.service} · ${s.resource}` }))])
+async function load() {
+  busy.value = true
+  try { const [{ data }, members] = await Promise.all([api.get(`/systems/${props.systemId}/operation-grants`), api.get('/auth/users')]); state.value = data; users.value = members.data }
+  catch (e) { message.error(e.response?.data?.detail || '授权加载失败') }
+  finally { busy.value = false }
 }
-
-async function savePolicy() {
-  if (!canManage.value) return
-  saving.value = true
-  try {
-    const { data } = await api.put(`/systems/${props.systemId}/restart-policy`, {
-      authorized_user_ids: selectedUserIds.value,
-    })
-    policy.value = data
-    selectedUserIds.value = [...(data.authorized_user_ids || [])]
-    message.success('重启权限已更新')
-  } catch (error) {
-    message.error(error?.response?.data?.detail || '保存失败')
-  } finally {
-    saving.value = false
-  }
+async function save(grants) {
+  busy.value = true
+  try { const { data } = await api.put(`/systems/${props.systemId}/operation-grants`, { grants }); state.value = data; message.success('运维授权已更新') }
+  catch (e) { message.error(e.response?.data?.detail || '授权保存失败') }
+  finally { busy.value = false }
 }
-
-onMounted(loadPolicy)
+function add() {
+  if (!selectedUser.value) return message.warning('请选择用户')
+  const target = selectedTarget.value === '*' ? { service: '*', resource: '*' } : state.value.services[Number(selectedTarget.value)]
+  save([...state.value.grants, { user_id: selectedUser.value, ...target, action_type: selectedAction.value }])
+}
+onMounted(load)
 </script>
-
 <template>
-  <div class="restart-policy-section">
-    <div class="section-head">
-      <div>
-        <div class="section-title">重启权限</div>
-        <div class="section-sub">
-          只有被授权的用户才能批准 AI 提出的容器/systemd 重启提案
-        </div>
-      </div>
-      <a-tag :color="hasPermission ? 'success' : 'default'" style="border:none">
-        {{ hasPermission ? '你有权限' : '你无权限' }}
-      </a-tag>
+  <section class="operation-grants">
+    <h3>运维操作授权</h3><p>管理资格不自动获得执行权限。每次操作都需当前用户输入登录密码确认。</p>
+    <div v-if="state.can_manage" class="grant-editor">
+      <a-select v-model:value="selectedUser" placeholder="授权用户" :options="users.map(u => ({ value: u.id, label: u.email }))" />
+      <a-select v-model:value="selectedTarget" :options="targets" />
+      <a-select v-model:value="selectedAction" :options="state.actions.map(a => ({ value: a, label: labels[a] || a }))" />
+      <a-button :loading="busy" @click="add">添加授权</a-button>
     </div>
-
-    <a-spin :spinning="loading">
-      <div class="summary-row">
-        <div class="summary-item">
-          <span class="summary-label">可重启服务</span>
-          <strong>{{ restartableCount }} 个</strong>
-        </div>
-        <div class="summary-item">
-          <span class="summary-label">授权用户</span>
-          <strong>{{ selectedUserIds.length }} 人</strong>
-        </div>
-        <div class="summary-item">
-          <span class="summary-label">执行模式</span>
-          <strong>{{ restartCapability?.execution_mode || '不可用' }}</strong>
-        </div>
-      </div>
-
-      <div v-if="canManage" class="editor-block">
-        <div class="editor-label">授权审批人</div>
-        <a-select
-          v-model:value="selectedUserIds"
-          mode="multiple"
-          style="width:100%"
-          placeholder="选择可批准重启提案的组织成员"
-          :options="userOptions"
-        />
-        <div class="editor-hint">组织 owner 默认可管理此列表；保存后当前 owner 会自动保留在授权名单中。</div>
-        <a-button type="primary" :loading="saving" style="margin-top:12px" @click="savePolicy">
-          保存权限
-        </a-button>
-      </div>
-      <div v-else class="readonly-block">
-        <div class="editor-label">当前授权用户 ID</div>
-        <div class="id-list">
-          <a-tag v-for="userId in selectedUserIds" :key="userId">{{ userId }}</a-tag>
-          <span v-if="!selectedUserIds.length" class="empty-note">尚未配置授权用户</span>
-        </div>
-        <div class="editor-hint">只有组织 owner 可以修改重启权限。</div>
-      </div>
-    </a-spin>
-  </div>
+    <p v-if="!state.grants.length">暂无明确授权。管理员可在上方授予权限。</p>
+    <div v-for="(grant, i) in state.grants" :key="i" class="grant-row">
+      <span>{{ users.find(u => u.id === grant.user_id)?.email || grant.user_id }} · {{ grant.service === '*' ? '整个系统' : grant.service }} · {{ grant.resource }} · {{ labels[grant.action_type] || grant.action_type }}</span>
+      <a-button v-if="state.can_manage" size="small" danger :disabled="busy" @click="save(state.grants.filter((_, index) => index !== i))">撤销</a-button>
+    </div>
+  </section>
 </template>
-
 <style scoped>
-.restart-policy-section {
-  margin-top: 16px;
-  padding-top: 16px;
-  border-top: 1px dashed var(--border-color);
-}
-.section-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 12px;
-  margin-bottom: 14px;
-}
-.section-title {
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--text);
-  margin-bottom: 4px;
-}
-.section-sub {
-  font-size: 12px;
-  color: var(--text-subtle);
-  line-height: 1.55;
-}
-.summary-row {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-  margin-bottom: 14px;
-}
-.summary-item {
-  padding: 10px 12px;
-  border: 1px solid var(--border-color);
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--body-bg) 70%, var(--card-bg));
-  font-size: 13px;
-}
-.summary-label {
-  display: block;
-  font-size: 11px;
-  color: var(--text-subtle);
-  margin-bottom: 4px;
-}
-.editor-block,
-.readonly-block {
-  padding: 12px 14px;
-  border: 1px solid var(--border-color);
-  border-radius: 10px;
-  background: var(--card-bg);
-}
-.editor-label {
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--text-subtle);
-  margin-bottom: 8px;
-}
-.editor-hint {
-  margin-top: 8px;
-  font-size: 12px;
-  color: var(--text-subtle);
-  line-height: 1.55;
-}
-.id-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.empty-note {
-  font-size: 12px;
-  color: var(--text-subtle);
-}
-@media (max-width: 720px) {
-  .summary-row { grid-template-columns: 1fr; }
-}
+.operation-grants p { color: var(--text-secondary, #667085); font-size: 13px; }
+.grant-editor,.grant-row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin:12px 0; }
+.grant-editor :deep(.ant-select) { min-width:180px; flex:1; }
+.grant-row { justify-content:space-between; }
 </style>

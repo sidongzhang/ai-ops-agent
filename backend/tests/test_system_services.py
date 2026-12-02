@@ -184,39 +184,15 @@ class SystemServiceTests(unittest.TestCase):
 
         self.assertEqual(decrypt_sensitive_fields(system.notify)["app_secret"], "real-secret")
 
-    def test_update_restart_policy_requires_owner_and_keeps_owner_authorized(self) -> None:
+    def test_legacy_policy_cannot_restore_implicit_owner_authority(self) -> None:
         with Session(self.engine) as session:
             owner = User(email="owner@example.com", hashed_password="x", org_id=1, role="owner")
-            operator = User(email="operator@example.com", hashed_password="x", org_id=1, role="operator")
-            system = MonitoredSystem(org_id=1, key="prod-api", name="生产 API", restart_policy={"authorized_user_ids": [1]})
-            session.add(owner)
-            session.add(operator)
-            session.add(system)
-            session.commit()
-            session.refresh(owner)
-            session.refresh(operator)
-            session.refresh(system)
-
-            with self.assertRaisesRegex(PermissionError, "owner"):
-                update_restart_policy(
-                    session,
-                    system.id,
-                    1,
-                    operator,
-                    RestartPolicyUpdate(authorized_user_ids=[operator.id]),
-                )
-
-            result = update_restart_policy(
-                session,
-                system.id,
-                1,
-                owner,
-                RestartPolicyUpdate(authorized_user_ids=[operator.id]),
-            )
-            owner_id = owner.id
-            operator_id = operator.id
-
-        self.assertEqual(result.authorized_user_ids, [owner_id, operator_id])
+            system = MonitoredSystem(org_id=1,key="prod-api",name="生产 API",restart_policy={"operation_grants_version":1,"operation_grants":[]})
+            session.add(owner); session.add(system); session.commit()
+            with self.assertRaisesRegex(PermissionError,"旧重启名单入口已停用"):
+                update_restart_policy(session,system.id,1,owner,RestartPolicyUpdate(authorized_user_ids=[owner.id]))
+            from app.services.systems.restart import has_restart_permission
+            self.assertFalse(has_restart_permission(owner,system))
 
     def test_service_draft_requires_probe_before_enable(self) -> None:
         class _FakeConnector:
@@ -1123,7 +1099,7 @@ class SystemTokenServiceTests(unittest.TestCase):
                 session,
                 system,
                 token_record,
-                OpenMessageIn(request_id="daily-1", title="运行日报重复"),
+                OpenMessageIn(request_id="daily-1", title="运行日报", summary="今日任务正常", need_llm_process=True),
                 message_type="daily_report",
             )
             message_type = message.message_type
@@ -1137,7 +1113,7 @@ class SystemTokenServiceTests(unittest.TestCase):
             processed = process_message_by_id(daily.id, self.engine)
             session.refresh(daily)
             processed_status = daily.related["processing_status"]
-            processed_mode = daily.related["processing_mode"]
+            processed_mode = daily.related.get("processing_mode", "source")
             processed_diagnosis = daily.diagnosis
 
         self.assertEqual(message_type, "message")
@@ -1147,13 +1123,13 @@ class SystemTokenServiceTests(unittest.TestCase):
         self.assertEqual(weekly_page.total, 1)
         self.assertEqual(duplicate_id, daily_id)
         self.assertEqual(daily_request_id, "daily-1")
-        self.assertEqual(daily_processing_status, "queued")
-        self.assertEqual(queued, [daily_id])
-        self.assertIn("需要智能分析", daily_diagnosis)
+        self.assertEqual(daily_processing_status, "not_required")
+        self.assertEqual(queued, [])
+        self.assertIn("已接收", daily_diagnosis)
         self.assertTrue(processed["ok"])
-        self.assertEqual(processed_status, "done")
-        self.assertEqual(processed_mode, "rules")
-        self.assertIn("日报", processed_diagnosis)
+        self.assertEqual(processed_status, "not_required")
+        self.assertEqual(processed_mode, "source")
+        self.assertIn("原始数据", processed_diagnosis)
 
     def test_external_system_can_update_message_status_by_request_id(self) -> None:
         with Session(self.engine) as session:
@@ -1224,10 +1200,10 @@ class SystemTokenServiceTests(unittest.TestCase):
             openapi_service.enqueue_message_processing = original_enqueue
 
         self.assertEqual(report.message_type, "daily_report")
-        self.assertEqual(report.related["processing_kind"], "production_report")
-        self.assertTrue(report.related["notify_after_processing"])
-        self.assertEqual(report.related["processing_status"], "queued")
-        self.assertEqual(queued, [report.id])
+        self.assertTrue(report.related["external_report_id"])
+        self.assertFalse(report.related["need_llm_process"])
+        self.assertEqual(report.related["processing_status"], "not_required")
+        self.assertEqual(queued, [])
 
 
 class EfficiencyAnalyticsTests(unittest.TestCase):
@@ -1455,7 +1431,7 @@ class MonitoringServiceTests(unittest.TestCase):
         )
 
         self.assertTrue(metrics.available)
-        self.assertTrue(metrics.reachable)
+        self.assertFalse(metrics.reachable)  # Exporter data is not a fresh connection check.
         self.assertEqual(metrics.connections, 12)
 
 
@@ -1601,7 +1577,7 @@ class WorkflowServiceTests(unittest.TestCase):
             session.commit()
             session.refresh(workflow)
 
-            with self.assertRaisesRegex(PermissionError, "审批权限|重启权限"):
+            with self.assertRaisesRegex(PermissionError, "审批权限|重启权限|明确授权"):
                 self._run_async(
                     workflow_service.decide_workflow(
                         session,
@@ -1732,7 +1708,9 @@ class CollectorAndHealthServiceTests(unittest.TestCase):
             self.assertIn("collector/run.py", names)
             self.assertIn("shared/connectors/docker_logs.py", names)
             self.assertIn("shared/connectors/prometheus.py", names)
-            self.assertIn(created.collector_key, archive.read("run_collector.sh").decode())
+            import json
+            self.assertEqual(created.collector_key, json.loads(archive.read('collector-config.json'))['collector_key'])
+            self.assertNotIn(created.collector_key, archive.read('run_collector.bat').decode())
 
     def test_get_system_health_prefers_collector_snapshot(self) -> None:
         with Session(self.engine) as session:
@@ -1784,7 +1762,11 @@ class CollectorAndHealthServiceTests(unittest.TestCase):
     def test_collector_restart_command_restarts_registered_container_only(self) -> None:
         original_run = collector_ws_client.subprocess.run
         try:
-            collector_ws_client.subprocess.run = lambda *args, **kwargs: SimpleNamespace(returncode=0, stderr="")
+            def run(command, **kwargs):
+                if command[:2] == ['docker', 'inspect']:
+                    return SimpleNamespace(returncode=0,stdout='[{"Id":"'+'1'*64+'","Name":"/redis-main","Config":{"Labels":{"com.docker.compose.project":"customer","com.docker.compose.service":"redis"}}}]',stderr='')
+                return SimpleNamespace(returncode=0,stdout='',stderr='')
+            collector_ws_client.subprocess.run = run
             result = collector_ws_client._handle_command(
                 "restart_container",
                 {"service": "Redis", "container": "redis-main"},
@@ -1808,9 +1790,11 @@ class CollectorAndHealthServiceTests(unittest.TestCase):
     def test_collector_restarts_only_registered_systemd_unit(self) -> None:
         original_run = collector_ws_client.subprocess.run
         try:
-            collector_ws_client.subprocess.run = lambda *args, **kwargs: SimpleNamespace(
-                returncode=0, stdout="active\n", stderr=""
-            )
+            def run(command, **kwargs):
+                if command[:2] == ['systemctl', 'show']:
+                    return SimpleNamespace(returncode=0,stdout='Id=spring-api.service\nExecStart=/srv/customer/api',stderr='')
+                return SimpleNamespace(returncode=0,stdout='active\n',stderr='')
+            collector_ws_client.subprocess.run = run
             descriptor = {
                 "services": [{
                     "name": "Spring API",
@@ -1915,8 +1899,8 @@ class CollectorAndHealthServiceTests(unittest.TestCase):
             descriptor,
         )
 
-        self.assertTrue(result["ok"])
-        self.assertEqual(result["result"][0]["total"], 2)
+        self.assertFalse(result["ok"])
+        self.assertIn("已关闭", result["result"])
         self.assertFalse(blocked["ok"])
 
 
@@ -1933,7 +1917,7 @@ class CompatibilitySurfaceTests(unittest.TestCase):
         self.assertIn("知识库使用规则", prompt)
 
     def test_restart_annotation_and_capability_use_registered_container(self) -> None:
-        system = MonitoredSystem(org_id=7, key="ops", name="运维平台", local=True, restart_policy={"authorized_user_ids": [9]})
+        system = MonitoredSystem(org_id=7, key="ops", name="运维平台", local=True, restart_policy={"operation_grants_version":1,"operation_grants":[{"user_id":9,"service":"Redis","resource":"redis-main","action_type":"restart_container"}]})
         services = [{"name": "Redis", "config": {"container": "redis-main"}}]
         action = annotate_restart_action(
             {
@@ -2024,6 +2008,7 @@ class DataAnalysisServiceTests(unittest.TestCase):
     def test_analyze_system_data_counts_and_masks_recent_rows(self) -> None:
         with Session(self.engine) as session:
             system = MonitoredSystem(
+                local=True,
                 org_id=1,
                 key="task-app",
                 name="任务系统",
@@ -2119,6 +2104,7 @@ class DataAnalysisServiceTests(unittest.TestCase):
             data_analysis_service.read_service_logs = lambda *args, **kwargs: "ERROR downstream timeout"
             with Session(self.engine) as session:
                 system = MonitoredSystem(
+                local=True,
                     org_id=1,
                     key="task-app",
                     name="任务系统",

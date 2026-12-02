@@ -1,3 +1,4 @@
+from .operation_confirmations import OperationConfirmation, OperationPasswordGuard
 from .diagnosis_performance import DiagnosisPerformance
 from .diagnosis_jobs import DiagnosisJob
 from .chats import DiagnosisChat
@@ -10,6 +11,7 @@ from .improvements import ImprovementCandidate
 from .incidents import Incident
 from .knowledge import KnowledgeMemory
 from .messages import SystemMessage
+from .external_reports import ExternalReport
 from .production_receipts import ProductionReportReceipt
 from .monitoring import MetricSample
 from .run_state import DiagnosisRunState
@@ -23,6 +25,7 @@ from .workflows import ActionWorkflow
 from .restart_executions import RestartExecution
 
 __all__ = [
+    'ExternalReport',
     "Org",
     "User",
     "AuditLog",
@@ -50,4 +53,6 @@ __all__ = [
     "DiagnosisSubmission",
     "ProductionReportReceipt",
     "RestartExecution",
+    "OperationConfirmation",
+    "OperationPasswordGuard",
 ]

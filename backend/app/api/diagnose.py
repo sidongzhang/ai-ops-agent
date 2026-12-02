@@ -88,7 +88,7 @@ def diagnose_system(
             system_id,
             org_id,
             body.question,
-            job_options={"model_mode": body.model_mode, "model_name": body.model_name,
+            job_options={"model_mode": body.model_mode, "model_name": body.model_name, 'ops_resources': True,
                 "runtime_engine": body.runtime_engine, "images": images,
                 "follow_up_report_id": body.follow_up_report_id},
             actor_id=str(user.id),
@@ -221,7 +221,7 @@ def resume_diagnosis(
             org_id,
             actor_id=str(user.id) if user else "",
             force_refresh=opts.force_refresh,
-            job_options={"model_mode": opts.model_mode, "model_name": opts.model_name},
+            job_options={"model_mode": opts.model_mode, "model_name": opts.model_name, 'ops_resources': True},
         )
     except ResumeNotPossible as exc:
         raise HTTPException(409, str(exc))

@@ -35,6 +35,9 @@ class WorkflowOut(BaseModel):
 class WorkflowDecision(BaseModel):
     approved: bool
     reason: str = ""
+    password: str = Field(default="", repr=False, max_length=1024)
+    binding: str = ""
+    proof: str = Field(default="", repr=False, max_length=12000)
 
 
 class WorkflowPageOut(PageOut[WorkflowOut]):

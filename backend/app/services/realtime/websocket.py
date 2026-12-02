@@ -19,16 +19,21 @@ class ConnectionManager:
         self._loop: asyncio.AbstractEventLoop | None = None
         self.restart_capabilities = {}
         self._command_collectors = {}
+        self._prometheus_only: set[int] = set()
 
-    async def connect(self, collector_id: int, ws: WebSocket) -> None:
+    async def connect(self, collector_id: int, ws: WebSocket, *, prometheus_only: bool = False) -> None:
         await ws.accept()
         self._loop = asyncio.get_running_loop()
         self._conns[collector_id] = ws
+        self._prometheus_only.discard(collector_id)
+        if prometheus_only:
+            self._prometheus_only.add(collector_id)
         self.restart_capabilities.pop(collector_id,None)
 
     def disconnect(self, collector_id: int, ws=None) -> None:
         if ws is not None and self._conns.get(collector_id) is not ws:return
         self._conns.pop(collector_id, None)
+        self._prometheus_only.discard(collector_id)
         self.restart_capabilities.pop(collector_id,None)
 
     def is_connected(self, collector_id: int) -> bool:
@@ -48,6 +53,10 @@ class ConnectionManager:
         ws = self._conns.get(collector_id)
         if not ws:
             raise RuntimeError("采集器未连接（WebSocket 未建立，采集器可能离线）")
+        if collector_id in self._prometheus_only and cmd not in {
+            'prometheus_catalog', 'prometheus_discover', 'query_prometheus', 'query_prometheus_range',
+        }:
+            raise RuntimeError('该系统仅通过 Prometheus 读取监控数据')
         request_id = str(uuid.uuid4())
         future: asyncio.Future = loop.create_future()
         self._pending[request_id] = future

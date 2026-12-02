@@ -37,6 +37,7 @@ dist-prod/
 
 # PyInstaller build artifacts
 build/
+collector/offline/*/wheels/
 
 # Native Pi SQLite journal sidecars
 *.db-wal
@@ -51,3 +52,9 @@ deck_prev/
 rgp_assets/
 work/
 build_deck_rgp.py
+
+# Generated code maps
+**/graphify-out/
+
+# Runtime directory may be a deployment symlink
+.dev-stack

@@ -16,7 +16,7 @@ log = logging.getLogger(__name__)
 
 ROLE_FOCUS = {
     "infra": "只关注服务与容器健康、端口可达、重启状态（list_services / check_service / check_container_state）。",
-    "metrics": "只关注 Prometheus 指标与资源水位（query_prometheus：up、CPU/内存、Kafka lag 等）。",
+    "metrics": "只关注 Prometheus 指标与资源水位。远程系统先query_prometheus_metrics搜索目录，再读取已确认目标的样本，含自定义指标；不能猜单位或用平台本机替代。",
     "logs": "只关注日志里的报错/堆栈/慢查询（read_logs / search_logs）。",
     "cache_mq": "只关注 Redis 与 Kafka 的只读状态（run_redis_command / run_kafka_command）。",
 }

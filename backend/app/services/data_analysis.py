@@ -16,8 +16,6 @@ from app.repositories.systems import list_enabled_services_for_system
 from app.services.descriptors.builder import system_to_descriptor
 from app.services.descriptors.health import collect_health, read_service_logs
 from app.services.systems.service import require_system
-from app.services.collectors.exec import select_online_collector
-from app.services.realtime.websocket import manager
 
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _DANGEROUS_SQL = re.compile(
@@ -50,6 +48,8 @@ def is_stuck_task_question(question: str) -> bool:
 
 def get_readonly_database_config(session: Session, system_id: int, org_id: int) -> ReadonlyDatabaseConfig:
     system = require_system(session, system_id, org_id)
+    if not system.local:
+        return ReadonlyDatabaseConfig()
     config = _data_source_config(system.infra)
     return ReadonlyDatabaseConfig(**mask_sensitive_fields(config)) if config else ReadonlyDatabaseConfig()
 
@@ -57,6 +57,8 @@ def get_readonly_database_config(session: Session, system_id: int, org_id: int) 
 def get_dataset_source_config(session: Session, system_id: int, org_id: int) -> dict:
     """Return the decrypted readonly source config (used to build the agent's dataset tool)."""
     system = require_system(session, system_id, org_id)
+    if not system.local:
+        return {}
     return _data_source_config(system.infra)
 
 
@@ -70,6 +72,8 @@ def analyze_system_data(
     actor_id: str = "",
 ) -> DataAnalysisResponse:
     system = require_system(session, system_id, org_id)
+    if not system.local:
+        raise PermissionError('外部系统业务SQL通道已关闭，请查询已上传报告')
     config = _data_source_config(system.infra)
     if not config or config.get("enabled") is False:
         raise ValueError("当前系统未配置只读数据分析数据源")
@@ -455,31 +459,10 @@ def query_readonly_dataset(
 
 
 def _remote_query_executor(session: Session, system) -> Callable | None:
-    """返回一个通过在线采集器执行只读 SQL 的闭包；不可用时保留直连回退。"""
+    """External SQL is retired; platform-hosted analysis keeps its local executor."""
     if system.local:
         return None
-    collector = select_online_collector(session, system.id)
-    if not collector or not manager.is_connected(collector.id):
-        return None
-
-    def execute(sql: str, params: dict, max_rows: int) -> list[dict[str, Any]]:
-        try:
-            # 必须在采集器 WebSocket 所在的主事件循环上等待回包；
-            # 这里处于同步（线程池）上下文，用 send_command_sync，
-            # 不能用 asyncio.run —— 那会新建临时循环，回包永远唤不醒它，必然 30s 超时。
-            result = manager.send_command_sync(
-                collector.id,
-                "run_readonly_query",
-                {"sql": sql, "params": params, "max_rows": max_rows},
-            )
-        except Exception as exc:  # noqa: BLE001
-            raise RuntimeError(f"远程只读数据库查询失败：{exc}") from exc
-        if not result.get("ok"):
-            raise RuntimeError(f"远程只读数据库查询失败：{result.get('result', '未知错误')}")
-        rows = result.get("result", [])
-        return rows if isinstance(rows, list) else []
-
-    return execute
+    raise PermissionError('外部系统业务SQL通道已关闭，不提供直连或远程执行回退')
 
 
 def _data_source_config(infra: dict | None) -> dict:

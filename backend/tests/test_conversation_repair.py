@@ -26,9 +26,9 @@ def repair_db(tmp_path, monkeypatch):
     monkeypatch.setattr(execution,'VERIFY_WAIT_SECONDS',0)
     with Session(db) as s:
         s.add(Org(name='test'));s.commit()
-        s.add(User(email='owner@test',hashed_password='unused',org_id=1,role='owner'))
+        s.add(User(email='owner@test',hashed_password=__import__('app.core.security',fromlist=['hash_password']).hash_password('test-only-password'),org_id=1,role='owner'))
         s.add(User(email='reader@test',hashed_password='unused',org_id=1,role='viewer'))
-        system=MonitoredSystem(org_id=1,key='test',name='test',local=True)
+        system=MonitoredSystem(org_id=1,key='test',name='test',local=True,restart_policy={'operation_grants_version':1,'operation_grants':[{'user_id':1,'service':'*','resource':'*','action_type':t} for t in ('restart_container','restart_systemd')]})
         s.add(system);s.commit()
         s.add(Service(system_id=system.id,name='MySQL',connector='tcp',config={'container':'mysql-test','host':'127.0.0.1','port':3306}));s.commit()
     yield db
@@ -67,7 +67,7 @@ def test_ambiguous_generic_unknown(repair_db):
 
 def test_real_graph_once_and_history(repair_db,monkeypatch):
     from app.services.workflows import execution
-    from app.services.workflows.service import decide_workflow
+    from tests.operation_helpers import decide_workflow
     from app.services.diagnostics.reports import get_diagnosis_report
     calls=[]
     async def execute(state,action):calls.append(action['args']['container']);return '隔离重启完成'
@@ -86,7 +86,7 @@ def test_real_graph_once_and_history(repair_db,monkeypatch):
 @pytest.mark.parametrize('case,expected',[('reject','rejected'),('expired','expired'),('changed','invalidated')])
 def test_reject_expire_change_no_dispatch(repair_db,monkeypatch,case,expected):
     from app.services.workflows import execution
-    from app.services.workflows.service import decide_workflow
+    from tests.operation_helpers import decide_workflow
     monkeypatch.setattr(execution,'execute_workflow_action',lambda *a:pytest.fail('unexpected execution'))
     with Session(repair_db) as s:
         wid=submit(s).business_context['repair_request']['workflow_id'];row=s.get(ActionWorkflow,wid)
@@ -102,7 +102,7 @@ def test_reject_expire_change_no_dispatch(repair_db,monkeypatch,case,expected):
         assert page.total==1 and all(item.status==expected for item in page.items)
 
 def test_permissions_and_cross_tenant_source(repair_db):
-    from app.services.workflows.service import decide_workflow
+    from tests.operation_helpers import decide_workflow
     with Session(repair_db) as s:
         wid=submit(s).business_context['repair_request']['workflow_id']
         with pytest.raises(PermissionError):asyncio.run(decide_workflow(s,1,wid,1,WorkflowDecision(approved=True),s.get(User,2)))
@@ -111,7 +111,7 @@ def test_permissions_and_cross_tenant_source(repair_db):
         with pytest.raises(LookupError):submit(s,job_options={'follow_up_report_id':other.id})
 
 def test_unknown_no_replay(repair_db):
-    from app.services.workflows.service import decide_workflow
+    from tests.operation_helpers import decide_workflow
     with Session(repair_db) as s:
         wid=submit(s).business_context['repair_request']['workflow_id'];row=s.get(ActionWorkflow,wid);row.status='approved'
         row.proposed_action={**row.proposed_action,'execution_policy':{**row.proposed_action['execution_policy'],'execution_deadline':(datetime.now(timezone.utc)-timedelta(seconds=1)).isoformat()}};s.add(row);s.commit()
@@ -123,7 +123,7 @@ def test_unknown_no_replay(repair_db):
 
 
 def test_concurrent_approvals_execute_once(repair_db,monkeypatch):
-    from app.services.workflows.service import decide_workflow
+    from tests.operation_helpers import decide_workflow
     from app.services.workflows import execution
     calls=[]
     async def execute(state,action):
@@ -142,7 +142,7 @@ def test_concurrent_approvals_execute_once(repair_db,monkeypatch):
 
 
 def test_request_disconnect_does_not_cancel_approved_execution(repair_db,monkeypatch):
-    from app.services.workflows.service import decide_workflow
+    from tests.operation_helpers import decide_workflow
     from app.services.workflows import execution
     calls=[]
     async def execute(state,action):calls.append(1);await asyncio.sleep(.03);return 'isolated'
@@ -162,7 +162,7 @@ def test_request_disconnect_does_not_cancel_approved_execution(repair_db,monkeyp
 
 
 def test_execution_error_is_unknown_never_retried(repair_db,monkeypatch):
-    from app.services.workflows.service import decide_workflow
+    from tests.operation_helpers import decide_workflow
     from app.services.workflows import execution
     calls=[]
     async def execute(state,action):calls.append(1);raise RuntimeError('lost command acknowledgement')
@@ -176,7 +176,7 @@ def test_execution_error_is_unknown_never_retried(repair_db,monkeypatch):
 
 
 def test_remote_restart_requires_upgraded_collector(repair_db,monkeypatch):
-    from app.services.workflows.service import decide_workflow
+    from tests.operation_helpers import decide_workflow
     from app.services.workflows import execution
     monkeypatch.setattr(execution,'_exec_restart_container',lambda *a:pytest.fail('remote used local restart'))
     with Session(repair_db) as s:
@@ -215,7 +215,7 @@ def test_native_http_route_no_inference_and_no_token_approval(repair_db,monkeypa
 def test_systemd_and_checkpoint_context(repair_db,monkeypatch):
     from app.services.diagnostics.chats import create_chat
     from app.services.workflows import execution
-    from app.services.workflows.service import decide_workflow
+    from tests.operation_helpers import decide_workflow
     calls=[]
     async def execute(state,action):calls.append((action['type'],action['args']));return 'isolated'
     async def verify(state,action):return False,'probe refused connection'
@@ -277,7 +277,7 @@ def test_fix_named_service_does_not_assume_restart(repair_db):
 
 
 def test_deleted_disabled_target_prevents_execution(repair_db):
-    from app.services.workflows.service import decide_workflow
+    from tests.operation_helpers import decide_workflow
     with Session(repair_db) as s:
         wid=submit(s).business_context['repair_request']['workflow_id']
         service=s.exec(select(Service)).first();service.enabled=False;s.add(service);s.commit()
@@ -286,7 +286,7 @@ def test_deleted_disabled_target_prevents_execution(repair_db):
 
 def test_delete_chat_invalidates_pending_but_blocks_active_action(repair_db):
     from app.services.diagnostics.chats import create_chat,delete_chat,ChatBusy
-    from app.services.workflows.service import decide_workflow
+    from tests.operation_helpers import decide_workflow
     with Session(repair_db) as s:
         chat=create_chat(s,1,1);wid=submit(s,chat_id=chat.id).business_context['repair_request']['workflow_id']
         row=s.get(ActionWorkflow,wid);row.status='approved';s.add(row);s.commit()
@@ -312,7 +312,7 @@ def test_wait_for_startup_retries_probes_not_restart(monkeypatch):
 
 def test_owner_target_configuration_preserves_monitoring_and_blocks_old_proposal(repair_db):
     from app.services.systems.restart_target import RestartTargetIn,configure_target
-    from app.services.workflows.service import decide_workflow
+    from tests.operation_helpers import decide_workflow
     with Session(repair_db) as s:
         wid=submit(s).business_context['repair_request']['workflow_id']
         service=s.exec(select(Service)).first()

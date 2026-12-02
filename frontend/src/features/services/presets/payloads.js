@@ -1,4 +1,5 @@
 import { CONNECTOR_FIELDS, SERVICE_PRESETS } from './metadata'
+import { buildHttpHealthRule } from '../httpHealth'
 
 export function buildServicePayload(service) {
   const preset = SERVICE_PRESETS[service.preset]
@@ -6,7 +7,7 @@ export function buildServicePayload(service) {
     return {
       name: service.name,
       connector: preset.connector,
-      config: preset.buildConfig(service.fields),
+      config: { ...preset.buildConfig(service.fields), ...(preset.connector === 'http' ? buildHttpHealthRule(service.httpHealth) : {}) },
     }
   }
 
@@ -18,5 +19,5 @@ export function buildServicePayload(service) {
     config[key] = value
   }
 
-  return { name: service.name, connector: service.connector, config }
+  return { name: service.name, connector: service.connector, config: { ...config, ...(service.connector === 'http' ? buildHttpHealthRule(service.httpHealth) : {}) } }
 }

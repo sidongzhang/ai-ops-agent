@@ -1,0 +1,24 @@
+{
+  "status": "accepted",
+  "request_id": "example-daily-20261029-2000",
+  "message_id": 1,
+  "external_report_id": "95d1b1bac53085a4aaf7b8244e7d6d0cba8d6896fee9ef3152c6a9d88e8975ba",
+  "system_id": 9001,
+  "report_type": "daily_report",
+  "window_start": "2026-10-28T12:00:00Z",
+  "window_end": "2026-10-29T12:00:00Z",
+  "generated_at": "2026-10-29T12:00:05Z",
+  "received_at": "2026-10-30T01:31:27.434941Z",
+  "schema_version": "production-daily.v2",
+  "environment": "TEST",
+  "status_basis": "AT_SNAPSHOT",
+  "snapshot_at": "2026-10-29T20:00:03+08:00",
+  "fingerprint_sha256": "6a5c514538b87da6921628c7a355a6a50f8d635084ea28ff9ca06145c626c6f3",
+  "fingerprint_basis": "platform-normalized-json-v1",
+  "automatic_analysis": false,
+  "business_data_verified": false,
+  "warnings": [
+    "来源标记example_only=true，仅为示例，不是实际生产数据",
+    "状态为snapshot_at快照，不代表window.end时的历史状态"
+  ]
+}

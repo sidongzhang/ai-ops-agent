@@ -148,7 +148,7 @@ def test_closeout_denies_provider_hallucinated_tool_without_execution():
     assert budget.tool_budget.used == 1
 
 
-def test_native_delegation_can_query_only_bound_business_data(monkeypatch):
+def test_native_delegation_can_query_bound_uploaded_reports(monkeypatch):
     from pydantic_ai import models
     from pydantic_ai.messages import ToolReturnPart
     from app.agent.diagnostics import runner
@@ -164,11 +164,11 @@ def test_native_delegation_can_query_only_bound_business_data(monkeypatch):
         returned = {p.tool_name for m in messages for p in m.parts if isinstance(p, ToolReturnPart)}
         if is_child:
             child_tools.extend(t.name for t in info.function_tools)
-            if 'query_business_dataset' not in returned:
-                return ModelResponse(parts=[ToolCallPart('query_business_dataset', {'dataset': 'run_daily'}, 'business')])
+            if 'query_uploaded_reports' not in returned:
+                return ModelResponse(parts=[ToolCallPart('query_uploaded_reports', {'report_id': 'report-1'}, 'business')])
             return ModelResponse(parts=[TextPart('指定数据集无匹配记录，业务原因尚未确认。')])
         if 'investigate' not in returned:
-            return ModelResponse(parts=[ToolCallPart('investigate', {'task': '查询本轮绑定的run_daily'}, 'delegate')])
+            return ModelResponse(parts=[ToolCallPart('investigate', {'task': '查询本轮上传日报report-1'}, 'delegate')])
         return ModelResponse(parts=[TextPart('指定范围未查到记录，不能据此判断业务停摆。')])
     async def stream_fn(messages, info):
         response = model_fn(messages, info)
@@ -180,12 +180,13 @@ def test_native_delegation_can_query_only_bound_business_data(monkeypatch):
     monkeypatch.setattr(runner, 'pick_model', lambda *a, **kw: FunctionModel(model_fn, stream_function=stream_fn))
     def query(*args, **kwargs):
         queries.append((args, kwargs))
-        return '数据集 run_daily（按天）在指定区间内没有任何记录。'
+        return '报告report-1未包含任务明细；不能据此判断没有任务。'
     result = PydanticRuntime().execute(RuntimeRequest(
-        {'id': 'isolated', 'name': 'isolated', 'services': []}, '只读查询业务数据', org_id=1, system_id=3,
-        options={'business_dataset_query': query, 'data_catalog': 'run_daily：本轮允许的只读数据集'}))
+        {'id': 'isolated', 'name': 'isolated', 'services': []}, '只读查询上传日报', org_id=1, system_id=3,
+        options={'uploaded_report_query': query}))
     assert len(queries) == 1
-    assert 'query_business_dataset' in child_tools and 'investigate' not in child_tools
+    assert 'query_uploaded_reports' in child_tools and 'investigate' not in child_tools
     assert 'run_python_analysis' not in child_tools
-    assert any(c['tool'] == 'query_business_dataset' and c['call_id'].startswith('child_') for c in result.tool_calls)
+    assert 'query_business_dataset' not in child_tools and 'query_business_data' not in child_tools
+    assert any(c['tool'] == 'query_uploaded_reports' and c['call_id'].startswith('child_') for c in result.tool_calls)
     assert json.loads(result.usage_json)['tool_calls'] == 2

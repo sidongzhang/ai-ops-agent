@@ -68,7 +68,7 @@ export const SERVICE_PRESETS = {
       { key: 'query', label: '必须存在且正常的指标', placeholder: 'up', span: 24 },
     ],
     buildConfig: (fields) => ({
-      url: `http://${fields.host}:${fields.port || 9090}`,
+      url: String(fields.url || '').trim() || `http://${fields.host}:${fields.port || 9090}`,
       up_query: fields.query || 'up',
     }),
   },

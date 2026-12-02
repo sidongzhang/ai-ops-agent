@@ -38,6 +38,7 @@ _SHARED = os.path.join(_ROOT, 'shared')
 if _SHARED not in sys.path:
     sys.path.insert(0, _SHARED)
 from connectors import get_connector  # noqa: E402
+from connectors.prometheus import prometheus_service_url, bind_promql  # noqa: E402
 from ops_policy import kafka_command_denied, redis_command_denied  # noqa: E402
 
 
@@ -78,32 +79,84 @@ def _handle_command(cmd: str, args: dict, descriptor: dict, *, authorized_restar
                 results.append({"name": svc.get("name", ""), "ok": ok, "detail": detail})
             return {"ok": True, "result": results}
 
+        elif cmd == 'prometheus_catalog':
+            from prometheus_catalog import execute
+            return {'ok': True, 'result': execute(descriptor, args)}
+
+        elif cmd == 'prometheus_discover':
+            svc = _find_service(descriptor, args.get('service', ''))
+            url = prometheus_service_url(svc) if svc else ''
+            if not url:
+                return {'ok': False, 'result': '未登记可发现的Prometheus服务'}
+            def get(path, params=None):
+                response = requests.get(url + '/api/v1/' + path, params=params, timeout=5, allow_redirects=False)
+                response.raise_for_status()
+                if response.status_code != 200:
+                    raise ValueError(f'Prometheus HTTP {response.status_code}，不跟随重定向')
+                payload = response.json()
+                if payload.get('status') != 'success':
+                    raise ValueError('Prometheus发现接口返回失败')
+                return payload.get('data')
+            targets = (get('targets', {'state': 'active'}) or {}).get('activeTargets', [])
+            names = get('label/__name__/values') or []
+            supported = ['mysql_up', 'mysql_global_status_threads_connected', 'mysql_global_status_queries',
+                'mysql_global_status_uptime', 'mysql_info_schema_table_size',
+                'node_filesystem_size_bytes', 'node_filesystem_avail_bytes', 'node_filesystem_free_bytes',
+                'windows_logical_disk_size_bytes', 'windows_logical_disk_free_bytes']
+            def safe_labels(labels):
+                return {str(k): str(v)[:256] for k, v in labels.items()
+                    if not any(word in k.lower() for word in ('password', 'secret', 'token', 'credential')) and k != '__name__'}
+            series = {}
+            warnings = []
+            present = [metric for metric in supported if metric in names]
+            if present:
+                rows = get('query', {'query': '{__name__=~"' + '|'.join(present) + '"}'}) or {}
+                values = rows.get('result', [])
+                for metric in present:
+                    matches = [row for row in values if (row.get('metric') or {}).get('__name__', present[0] if len(present) == 1 else '') == metric]
+                    series[metric] = [safe_labels(row.get('metric') or {}) for row in matches[:100]]
+                    if len(matches) > 100:
+                        warnings.append(metric + '候选超过100条，发现结果不完整，需缩小采集范围后重试')
+            return {'ok': True, 'result': {
+                'targets': [{'labels': safe_labels(t.get('labels') or {}), 'health': t.get('health'),
+                    'last_scrape': t.get('lastScrape')} for t in targets[:100]],
+                'metrics': [name for name in supported if name in names], 'series': series,
+                'warnings': warnings + (['抓取目标超过100个，结果不完整'] if len(targets) > 100 else [])}}
+
         elif cmd == "query_prometheus":
             svc_name = args.get("service", "")
             promql = str(args.get("query", "up") or "up")[:500]
+            if descriptor.get('local') is not True:
+                promql = bind_promql(descriptor, promql)
             svc = _find_service(descriptor, svc_name)
-            if not svc or svc.get("connector") != "prometheus":
+            if not svc or not prometheus_service_url(svc):
                 return {"ok": False, "result": f"Prometheus 服务「{svc_name}」未注册"}
-            url = str(svc.get("url") or svc.get("config", {}).get("url", "")).rstrip("/")
+            url = prometheus_service_url(svc)
             if not url:
                 return {"ok": False, "result": "Prometheus 未配置地址"}
-            response = requests.get(f"{url}/api/v1/query", params={"query": promql}, timeout=10)
+            response = requests.get(f"{url}/api/v1/query", params={"query": promql}, timeout=10, allow_redirects=False)
             response.raise_for_status()
+            if response.status_code != 200:
+                return {"ok": False, "result": f'Prometheus HTTP {response.status_code}，未跟随重定向'}
             payload = response.json()
             if payload.get("status") != "success":
                 return {"ok": False, "result": payload.get("error", "Prometheus 查询失败")}
-            return {"ok": True, "result": payload.get("data", {}).get("result", [])[:50]}
+            rows = payload.get('data', {}).get('result', [])
+            return {'ok': True, 'result': rows[:50], 'returned_count': min(len(rows), 50),
+                    'total_count': len(rows), 'truncated': len(rows) > 50}
 
         elif cmd == "query_prometheus_range":
             svc_name = args.get("service", "")
             promql = str(args.get("query", "up") or "up")[:500]
+            if descriptor.get('local') is not True:
+                promql = bind_promql(descriptor, promql)
             start = args.get("start")
             end = args.get("end")
             step = str(args.get("step", "5m") or "5m")[:20]
             svc = _find_service(descriptor, svc_name)
-            if not svc or svc.get("connector") != "prometheus":
+            if not svc or not prometheus_service_url(svc):
                 return {"ok": False, "result": f"Prometheus 服务「{svc_name}」未注册"}
-            url = str(svc.get("url") or svc.get("config", {}).get("url", "")).rstrip("/")
+            url = prometheus_service_url(svc)
             if not url:
                 return {"ok": False, "result": "Prometheus 未配置地址"}
             try:
@@ -115,36 +168,21 @@ def _handle_command(cmd: str, args: dict, descriptor: dict, *, authorized_restar
                 f"{url}/api/v1/query_range",
                 params={"query": promql, "start": start_val, "end": end_val, "step": step},
                 timeout=15,
+                allow_redirects=False,
             )
             response.raise_for_status()
+            if response.status_code != 200:
+                return {"ok": False, "result": f'Prometheus HTTP {response.status_code}，未跟随重定向'}
             payload = response.json()
             if payload.get("status") != "success":
                 return {"ok": False, "result": payload.get("error", "Prometheus 范围查询失败")}
             return {"ok": True, "result": payload.get("data", {}).get("result", [])[:20]}
 
         elif cmd == "run_readonly_query":
-            sql = " ".join(str(args.get("sql", "")).strip().split())
-            if not sql.lower().startswith("select") or ";" in sql.rstrip(";") or _DANGEROUS_SQL.search(sql):
-                return {"ok": False, "result": "安全限制：只允许单条 SELECT 查询"}
-            database = ((descriptor.get("infra") or {}).get("readonly_database") or {})
-            url = database.get("database_url") or database.get("url")
-            if not url:
-                return {"ok": False, "result": "未配置远程只读数据库连接串"}
-            try:
-                from sqlalchemy import create_engine, text
+            return {'ok': False, 'result': '外部业务SQL通道已关闭，请使用已上传报告'}
 
-                max_rows = max(1, min(int(args.get("max_rows", 20) or 20), 100))
-                engine = create_engine(url, connect_args=_database_connect_args(url, database))
-                with engine.connect() as connection:
-                    result = connection.execute(text(sql), args.get("params") or {})
-                    rows = []
-                    for row in result.mappings().fetchmany(max_rows):
-                        rows.append({key: _json_value(value) for key, value in row.items()})
-                    connection.rollback()
-                engine.dispose()
-                return {"ok": True, "result": rows}
-            except Exception as exc:  # noqa: BLE001
-                return {"ok": False, "result": f"数据库查询失败: {exc}"}
+        elif cmd == 'query_business_mysql':
+            return {'ok': False, 'result': '业务数据库查询已移到平台，请在系统配置页添加并测试数据库连接'}
 
         elif cmd == "run_redis_command":
             command = str(args.get("command", "")).strip()
@@ -191,6 +229,8 @@ def _handle_command(cmd: str, args: dict, descriptor: dict, *, authorized_restar
             return {"ok": result.returncode == 0, "result": output[:5000] or "(无输出)"}
 
         elif cmd == "restart_container":
+            from operation_boundaries import assert_business_target, control_plane_host
+            container_id = assert_business_target('container', args.get('container', ''), platform_host=control_plane_host(), runtime=True)
             svc_name = args.get("service", "")
             container = str(args.get("container", "") or "").strip()
             svc = _find_service(descriptor, svc_name)
@@ -207,7 +247,7 @@ def _handle_command(cmd: str, args: dict, descriptor: dict, *, authorized_restar
                 return {"ok": False, "result": {"error": f"容器「{container}」与系统注册配置不一致"}}
             started_at = time.monotonic()
             result = subprocess.run(
-                ["docker", "restart", expected],
+                ["docker", "restart", container_id],
                 capture_output=True,
                 text=True,
                 timeout=30,
@@ -224,6 +264,8 @@ def _handle_command(cmd: str, args: dict, descriptor: dict, *, authorized_restar
             }
 
         elif cmd == "restart_systemd":
+            from operation_boundaries import assert_business_target, control_plane_host
+            assert_business_target('systemd', args.get('unit', ''), platform_host=control_plane_host(), runtime=True)
             svc_name = str(args.get("service", "") or "").strip()
             unit = str(args.get("unit", "") or "").strip()
             svc = _find_service(descriptor, svc_name)
@@ -240,6 +282,7 @@ def _handle_command(cmd: str, args: dict, descriptor: dict, *, authorized_restar
                 return {"ok": False, "result": {"error": "systemd 服务名与系统注册配置不一致"}}
             started_at = time.monotonic()
             if svc.get("connector") == "ssh":
+                raise PermissionError("无法在 SSH 转发链路核实目标归属，请使用目标主机采集器")
                 ok, detail = get_connector(svc, descriptor).restart_systemd()
                 return {"ok": ok, "result": {"target": expected, "detail": detail}}
             safe_unit = shlex.quote(expected)
@@ -271,6 +314,8 @@ def _handle_command(cmd: str, args: dict, descriptor: dict, *, authorized_restar
         else:
             return {"ok": False, "result": f"未知命令: {cmd}"}
 
+    except PermissionError as e:
+        return {"ok": False, "denied": True, "result": str(e)}
     except Exception as e:
         return {"ok": False, "result": f"执行出错: {e}"}
 

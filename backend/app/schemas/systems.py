@@ -18,6 +18,29 @@ class ServiceIn(BaseModel):
     connector: str = "http"
     config: dict = Field(default_factory=dict)
 
+    @model_validator(mode="after")
+    def validate_health_rule(self):
+        if self.connector == 'http':
+            from app.core.shared_path import ensure_shared_path
+            ensure_shared_path()
+            from connectors.http import validate_http_health_config
+            validate_http_health_config(self.config)
+        return self
+
+
+class HttpHealthConfigIn(BaseModel):
+    config: dict
+
+    @model_validator(mode="after")
+    def validate_rule(self):
+        if set(self.config) - {'health_url', 'expected_status_codes', 'json_check'}:
+            raise ValueError('仅允许修改 HTTP 健康地址、预期状态码和 JSON 校验')
+        from app.core.shared_path import ensure_shared_path
+        ensure_shared_path()
+        from connectors.http import validate_http_health_config
+        validate_http_health_config(self.config)
+        return self
+
 
 class NotifyConfig(BaseModel):
     type: str = "none"
@@ -101,6 +124,14 @@ class SystemCreate(BaseModel):
     notify: dict = Field(default_factory=dict)
     infra: dict = Field(default_factory=dict)
     services: list[ServiceIn] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def reserved_metric_metadata(self):
+        if 'database_connection' in self.infra:
+            raise ValueError('数据库连接必须通过专用配置及连接测试创建，不能直接注入系统配置')
+        if {'prometheus_binding', 'prometheus_discovery', 'prometheus_scope', 'prometheus_catalog_discovery', 'prometheus_service_bindings', 'resource_mappings'} & self.infra.keys():
+            raise ValueError('指标发现和管理员绑定必须通过专用流程创建，不能直接注入系统配置')
+        return self
 
 
 class ServiceOut(BaseModel):

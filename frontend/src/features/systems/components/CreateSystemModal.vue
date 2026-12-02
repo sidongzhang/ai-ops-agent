@@ -2,6 +2,7 @@
 import { computed, reactive, watch } from 'vue'
 import { message } from 'ant-design-vue'
 import api from '../../../api'
+import HttpHealthFields from '../../services/HttpHealthFields.vue'
 import {
   buildServicePayload,
   CONNECTOR_FIELDS,
@@ -98,9 +99,9 @@ function setAccessMode(mode) {
 
 async function submit() {
   if (!form.key || !form.name) return message.warning('请填写系统名称和 Key')
-  const services = form.services.filter((service) => service.name).map(buildServicePayload)
   state.submitting = true
   try {
+    const services = form.services.filter((service) => service.name).map(buildServicePayload)
     const { data } = await api.post('/systems', { key: form.key, name: form.name, local: form.local, services })
     message.success({
       content: form.local
@@ -111,7 +112,8 @@ async function submit() {
     close()
     emit('created', data)
   } catch (error) {
-    message.error(error?.response?.data?.detail || '注册失败')
+    const detail = error?.response?.data?.detail
+    message.error(typeof detail === 'string' ? detail : (detail?.[0]?.msg || error.message || '注册失败'))
   } finally {
     state.submitting = false
   }
@@ -266,6 +268,7 @@ async function submit() {
               </a-col>
             </a-row>
           </div>
+          <HttpHealthFields v-if="svc.connector === 'http'" v-model:draft="svc.httpHealth" />
         </div>
       </div>
 

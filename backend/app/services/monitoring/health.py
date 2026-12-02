@@ -13,6 +13,9 @@ from datetime import datetime, timezone
 
 def get_system_health(session: Session, system_id: int, org_id: int) -> SystemHealth:
     system = require_system(session, system_id, org_id)
+    if not system.local and (system.infra or {}).get('prometheus_only') is True:
+        return SystemHealth(system_id=system.id, name=system.name, healthy=False,
+                            services=[], source='prometheus_only')
     collector = get_first_collector_for_system(session, system.id)
     if collector:
         stale_after = get_monitoring_config(system).interval_seconds * 2

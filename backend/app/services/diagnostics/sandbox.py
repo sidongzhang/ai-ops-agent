@@ -153,6 +153,10 @@ def run_python(code: str, files: Mapping[str, bytes] | None = None, timeout: int
             "LC_ALL": "en_US.UTF-8",
             "PYTHONIOENCODING": "utf-8",
             "PYTHONDONTWRITEBYTECODE": "1",
+            # Keep numerical libraries within the sandbox CPU/memory limits.
+            "OPENBLAS_NUM_THREADS": "1",
+            "OMP_NUM_THREADS": "1",
+            "MKL_NUM_THREADS": "1",
             "MPLBACKEND": "Agg",          # matplotlib 无界面后端，便于在沙箱里保存图片
         }
         docker_argv = _docker_argv(workdir, f"aiops-sbx-{uuid.uuid4().hex[:12]}")

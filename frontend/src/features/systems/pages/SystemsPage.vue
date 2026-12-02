@@ -153,7 +153,8 @@ async function destroySystem(system) {
               <span class="sys-count">{{ sys.services.length }} 个服务</span>
               <a-popconfirm
                 v-if="sys.services.length === 0"
-                title="确认销毁这个空系统吗？"
+                :title="`永久销毁「${sys.name}」？`"
+                description="该系统的接入配置、采集器凭据、历史消息、诊断和运维记录将一并删除，无法恢复。"
                 ok-text="销毁"
                 ok-type="danger"
                 cancel-text="取消"

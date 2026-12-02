@@ -8,16 +8,16 @@ import socket
 import subprocess
 from dataclasses import dataclass, field
 from typing import Callable
-from urllib.parse import urlparse
 
 import httpx
 from pydantic_ai import RunContext
 from pydantic_ai.exceptions import RunCancelled, UsageLimitExceeded
 from ..harness.gateway import ToolAuditError
-from ..runtime.contracts import RuntimeBudgetExceeded
+from ..runtime.contracts import RuntimeBudgetExceeded, RuntimeExecutionError
 
 from ...services.descriptors.container_state import format_container_state, inspect_container
 from ...services.descriptors.health import collect_health, read_service_logs, search_service_logs
+from ...services.descriptors.prometheus import find_prometheus_service, find_prometheus_url
 from ...services.descriptors.ops_policy import kafka_command_denied, redis_command_denied
 from .knowledge.store import search_with_memories
 
@@ -125,6 +125,11 @@ class AgentDeps:
     remote_command: Callable[[str, dict], dict] | None = None
     business_data_query: Callable[[str], str] | None = None
     business_dataset_query: Callable[..., str] | None = None
+    uploaded_report_query: Callable[..., str] | None = None
+    mysql_metrics_query: Callable[..., str] | None = None
+    prometheus_metrics_query: Callable[..., str] | None = None
+    resource_query: Callable[..., str] | None = None
+    business_mysql_query: Callable[..., str] | None = None
     archive_list: Callable[[str], str] | None = None
     archive_read: Callable[[str, str], str] | None = None
     archive_fetch: Callable[[str, str], str] | None = None
@@ -182,6 +187,25 @@ def _sub_deps(ctx: RunContext[AgentDeps], task: str) -> AgentDeps:
     return child_context(ctx.deps, task, EVIDENCE_TOOLS)
 
 
+def _registered_health(health: list, descriptor: dict) -> list:
+    """只保留系统里已启用的服务：采集器会下发草稿服务用于首次测试，但不该被当成故障。"""
+    names = {s.get("name") for s in descriptor.get("services", []) if s.get("name")}
+    if not names:
+        return health
+    return [item for item in health if item.get("name") in names]
+
+
+def _local_probe_allowed(descriptor: dict) -> bool:
+    """只有本机系统才允许在平台进程里直接探活。
+
+    远程系统的服务在采集器侧（客户内网），平台侧 127.0.0.1 的失败与远端状态无关，
+    拿它下结论会把正常服务判成不可达。
+    """
+    if not isinstance(descriptor, dict) or "local" not in descriptor:
+        return True  # 旧描述符/测试桩没有 local 字段：按本机处理，保持原行为
+    return bool(descriptor.get("local"))
+
+
 @_memoized
 def list_services(ctx: RunContext[AgentDeps]) -> str:
     from ..harness.health_evidence import health_result
@@ -189,8 +213,10 @@ def list_services(ctx: RunContext[AgentDeps]) -> str:
     if ctx.deps.remote_command:
         result = ctx.deps.remote_command("health_check", {})
         if result.get("ok"):
-            health = result.get("result", [])
+            health = _registered_health(result.get("result", []), ctx.deps.descriptor)
     if health is None:
+        if not _local_probe_allowed(ctx.deps.descriptor):
+            return "采集器不可达：无法从平台侧探测远程系统服务（不要用 127.0.0.1 的失败推断远端故障）。"
         health = collect_health(ctx.deps.descriptor)
     text = "\n".join(f"  {item['name']}: {item['detail']} {'✅' if item['ok'] else '❌'}" for item in health) if health else "该系统未取得任何服务探活结果"
     return health_result(text, health, ctx.deps.descriptor)
@@ -203,8 +229,10 @@ def check_service(ctx: RunContext[AgentDeps], service: str) -> str:
     if ctx.deps.remote_command:
         result = ctx.deps.remote_command("health_check", {"service": service})
         if result.get("ok"):
-            health = result.get("result", [])
+            health = _registered_health(result.get("result", []), ctx.deps.descriptor)
     if health is None:
+        if not _local_probe_allowed(ctx.deps.descriptor):
+            return "采集器不可达：无法从平台侧探测远程系统服务（不要用 127.0.0.1 的失败推断远端故障）。"
         health = collect_health(ctx.deps.descriptor)
     item = next((entry for entry in health if entry.get("name") == service), None)
     text = f"{service}: {item['detail']} {'✅' if item['ok'] else '❌'}" if item else f"系统中未取得服务「{service}」的检查结果"
@@ -257,25 +285,36 @@ def search_logs(ctx: RunContext[AgentDeps], service: str, keyword: str, lines: i
 
 @_memoized
 def query_prometheus(ctx: RunContext[AgentDeps], promql: str) -> str:
-    if ctx.deps.remote_command:
-        prom_service = next(
-            (svc for svc in ctx.deps.descriptor.get("services", []) if svc.get("connector") == "prometheus"),
-            None,
-        )
-        if prom_service:
+    descriptor = ctx.deps.descriptor
+    if descriptor.get('local') is not True:
+        if not ctx.deps.remote_command:
+            return '采集器不可达：远程 Prometheus 查询不会回退到平台本机'
+        try:
+            prom_service = find_prometheus_service(descriptor)
+            if not prom_service:
+                return '当前远程系统未登记可查询的 Prometheus 服务'
+            from connectors.prometheus import bind_promql
+            promql = bind_promql(descriptor, promql)
             result = ctx.deps.remote_command(
                 "query_prometheus",
                 {"service": prom_service.get("name", ""), "query": promql},
             )
             if not result.get("ok"):
-                return f"远程 Prometheus 查询失败: {result.get('result', '未知错误')}"
+                return f"远程 Prometheus 查询失败: {result.get('result', '未知错误')}；请检查采集器连接、配置及版本，不会改查平台本机"
             rows = result.get("result", [])
             if not rows:
                 return f"PromQL: `{promql}` 无数据"
             return "远程 PromQL: `" + promql + "`\n" + "\n".join(
                 f"  {item.get('metric', {})} = {item.get('value', ['', ''])[1]}" for item in rows[:8]
             ) + (f"\n（其余 {len(rows) - 8} 条省略）" if len(rows) > 8 else "")
-    base_url = find_prometheus_url(ctx.deps.descriptor)
+        except (RunCancelled, UsageLimitExceeded, RuntimeBudgetExceeded, RuntimeExecutionError, ToolAuditError):
+            raise
+        except Exception as exc:
+            return f'远程 Prometheus 查询失败: {exc}；不会回退到平台本机'
+    try:
+        base_url = find_prometheus_url(descriptor)
+    except ValueError as exc:
+        return f'Prometheus 配置错误: {exc}'
     if not base_url:
         return "未找到 Prometheus 地址。请在服务列表中注册一个 health_url 含 9090 的 HTTP 服务，或在 infra.prometheus_url 中配置。"
     try:
@@ -447,6 +486,20 @@ async def consult_specialists(ctx: RunContext[AgentDeps], task: str, specialists
     return "\n\n".join(f"【{role} 专家】\n{text}" for role, text in findings.items())
 
 
+@_untrusted
+def query_business_mysql(ctx: RunContext[AgentDeps], operation: str = 'tables', table: str = '', sql: str = '', offset: int = 0) -> str:
+    """通过平台直接查询本系统已配置且测试成功的业务 MySQL，无需采集器。
+
+    operation=tables 查看表名和注释；schema 配合 table 查看字段；query 配合 sql 执行单条 SELECT。
+    先核对表结构再查询；所有表仅限已授权业务库，不查其他库、不写入、不调用存储过程。
+    查询受超时/返回行数限制。truncated=true 时只代表部分数据；统计应使用 COUNT/SUM 等聚合。
+    tables/schema 返回 next_offset 时可用 offset 续读。今天的时间范围须明确时区；重试失败次数不能充当最终失败任务数。
+    """
+    if not ctx.deps.business_mysql_query:
+        return '请先在此系统配置并测试数据库连接'
+    return ctx.deps.business_mysql_query(operation=operation, table=table, sql=sql, offset=offset)
+
+
 @_memoized
 @_untrusted
 def query_business_data(ctx: RunContext[AgentDeps], question: str) -> str:
@@ -454,9 +507,82 @@ def query_business_data(ctx: RunContext[AgentDeps], question: str) -> str:
     仅当用户明确问业务表/任务流水/订单是否到达、数量统计、长时间未更新任务时调用。
     不要用于日志、报错、异常、堆栈、服务故障排查——那些应使用 search_logs / read_logs / check_service。
     仅执行受控只读分析，不会修改业务数据。"""
+    if ctx.deps.descriptor.get('local') is not True:
+        return '外部业务SQL通道已关闭，请调用query_uploaded_reports查询已上传原始报告'
     if not ctx.deps.business_data_query:
         return "当前系统未启用只读业务数据源，无法查询业务表。"
     return ctx.deps.business_data_query(question)
+
+
+@_memoized
+@_untrusted
+def query_uploaded_reports(ctx: RunContext[AgentDeps], report_id: str = '', date_from: str = '',
+        date_to: str = '', report_type: str = '', offset: int = 0, data_path: str = '',
+        text_offset: int = 0, operation: str = '', field: str = '') -> str:
+    """查询当前系统已上传原始日报/周报。空report_id先列目录，再按id取data；data_path为JSON Pointer，如/events。
+
+    不是实时数据库。返回覆盖时间、来源、完整性和分页。无报告/缺字段不等于0。
+    文本用text_offset续读，明细用offset续页；不能把一页当全量。
+    operation=count/sum仅对来源声明完整且口径一致、有记录ID和时间的数组确定性统计；否则明确拒绝合计。
+    时间用含时区ISO格式、左闭右开；report_type为daily_report/weekly_report。
+    """
+    if not ctx.deps.uploaded_report_query:
+        return '报告查询尚未配置，不能据此断言业务没有记录'
+    return ctx.deps.uploaded_report_query(report_id=report_id, date_from=date_from, date_to=date_to,
+        report_type=report_type, offset=offset, data_path=data_path, text_offset=text_offset,
+        operation=operation, field=field)
+
+
+@_memoized
+@_untrusted
+def query_resource_overview(ctx: RunContext[AgentDeps], service: str = '', metric: str = 'overview', hours: int = 0) -> str:
+    """OPS按已登记服务查询现有资源观测，无需自己拼指标名或标签。
+
+    service为当前系统服务的完整名称（如MySQL），主机用“主机”；留空查看资源概览。
+    metric为overview/cpu/memory/disk/status；hours=0当前值，1/6/24读取历史趋势。
+    优先用此工具查资源，失败后必要时才在原授权范围内搜索原始目录。
+    不查询业务SQL。不把宿主机磁盘当作MySQL数据目录；未知单位/CPU口径、内存限额缺失须保留说明。
+    资源观测和运行值不证明整体业务健康，partial/pending不代表0；读取时间不冒充原始采集时间。
+    """
+    if not ctx.deps.resource_query:
+        return '资源查询不可用：当前入口未启用OPS资源能力'
+    return ctx.deps.resource_query(service=service, metric=metric, hours=hours)
+
+
+@_memoized
+@_untrusted
+def query_prometheus_metrics(ctx: RunContext[AgentDeps], action: str = 'search', search: str = '', offset: int = 0,
+        metric: str = '', target: dict[str, str] | None = None, labels: dict[str, str] | None = None,
+        operation: str = 'instant', window_seconds: int = 60, start: float | None = None,
+        end: float | None = None, step_seconds: int = 60) -> str:
+    """自动查询当前系统的Prometheus指标目录与实际样本，包括自定义指标。
+
+    先action=search按cpu、内存、磁盘、mysql等查名称（offset续页），再action=read提供精确metric。
+    多目标时target必须选择目录返回的job/instance。labels仅支持精确匹配，如volume。
+    operation为instant/rate/increase/range；rate/increase只允许来源声明的counter。
+    range使用UTC Unix秒start/end，最多24小时及每序列300点；调大step_seconds缩小返回量。
+    目录不证明有当前样本；保留HELP、单位未知、样本时间、缺失及部分结果。不能按名称猜百分比或MySQL磁盘归属。
+    返回timestamp为Prometheus求值时刻，不代表原始采集时间；保留lookback/速率窗口口径。
+    不接受PromQL或URL，不回退业务数据库或本机。权限范围由管理员在平台确认，不要求对方人工列指标。
+    """
+    if not ctx.deps.prometheus_metrics_query:
+        return '指标查询不可用：当前运行未配置目录查询，请检查平台版本；不会回退本机'
+    return ctx.deps.prometheus_metrics_query(action=action, search=search, offset=offset, metric=metric,
+        target=target, labels=labels or {}, operation=operation, window_seconds=window_seconds,
+        **({'start': start} if start is not None else {}), **({'end': end} if end is not None else {}), step_seconds=step_seconds)
+
+
+@_memoized
+@_untrusted
+def query_mysql_metrics(ctx: RunContext[AgentDeps], metric: str = 'overview') -> str:
+    """通过管理员确认的Prometheus实例/存储绑定读取MySQL运行和空间指标。
+
+    metric可为overview/connections/qps/uptime/storage/table_size/directory_size。
+    磁盘剩余空间、表索引体积、数据目录占用不是同一口径，缺项不当0。
+    """
+    if not ctx.deps.mysql_metrics_query:
+        return '尚未完成Prometheus指标绑定，不能猜测其他实例的数据'
+    return ctx.deps.mysql_metrics_query(metric)
 
 
 @_memoized
@@ -479,6 +605,8 @@ def query_business_dataset(
                只允许目录里标注「可按 … 过滤」的列，用别的列会报错。
     返回值末尾会给出「汇总」行；需要总数时直接引用汇总行，不要自己对明细行做加减。
     只执行受控的 SELECT 查询，不会修改任何业务数据。"""
+    if ctx.deps.descriptor.get('local') is not True:
+        return '外部业务SQL通道已关闭，请调用query_uploaded_reports查询已上传原始报告'
     if not ctx.deps.business_dataset_query:
         return "当前系统未配置可查询的业务数据集。"
     return ctx.deps.business_dataset_query(dataset, date_from, date_to, filters)
@@ -646,26 +774,6 @@ def search_knowledge_base(ctx: RunContext[AgentDeps], query: str) -> str:
 
 
 from .tool_adapter import register_tools as register_tools
-
-
-def find_prometheus_url(descriptor: dict) -> str:
-    infra = descriptor.get("infra", {})
-    if infra.get("prometheus_url"):
-        return infra["prometheus_url"].rstrip("/")
-    for service in descriptor.get("services", []):
-        config = service.get("config", {})
-        url = (
-            service.get("url", "")
-            or config.get("url", "")
-            or service.get("health_url", "")
-            or config.get("health_url", "")
-        )
-        if service.get("connector") == "prometheus" and url:
-            return url.rstrip("/")
-        if url and ("9090" in url or "prometheus" in url.lower()):
-            parsed = urlparse(url)
-            return f"{parsed.scheme}://{parsed.netloc}"
-    return ""
 
 
 def find_redis_addr(descriptor: dict) -> tuple[str, int]:

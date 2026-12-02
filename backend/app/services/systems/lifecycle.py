@@ -37,6 +37,38 @@ def probe_service(system: MonitoredSystem, service: Service) -> tuple[bool, str]
         return False, f"检查失败: {exc}"
 
 
+def configure_http_health(session: Session, system_id: int, service_id: int,
+                          org_id: int, config: dict, *, actor_id: str = '') -> ServiceOut:
+    """只更新探活字段，保留凭据、执行目标等配置；不探活、不发通知。"""
+    require_system(session, system_id, org_id)
+    from app.services.diagnostics.chats import lock_system
+    lock_system(session, system_id, org_id)
+    from app.schemas.systems import HttpHealthConfigIn
+    validated = HttpHealthConfigIn(config=config).config
+    service = get_service_for_system(session, system_id, service_id)
+    if not service:
+        raise LookupError('服务不存在')
+    if service.connector != 'http':
+        raise ValueError('仅 HTTP 服务可配置此规则')
+    merged = dict(service.config or {})
+    for key in ('expected_status_codes', 'json_check'):
+        merged.pop(key, None)
+    merged.update(validated)
+    service.config = merged
+    service.probe_status = 'draft'
+    service.probe_detail = ''
+    service.tested_at = None
+    session.add(service)
+    record_audit_event(session, org_id=org_id, system_id=system_id,
+                       event_type='service.http_health_configured', actor_type='user', actor_id=actor_id,
+                       target_type='service', target_id=service_id,
+                       input={'expected_status_codes': validated.get('expected_status_codes'),
+                              'json_check_enabled': validated.get('json_check') is not None})
+    session.commit()
+    session.refresh(service)
+    return service_out(service)
+
+
 def add_service(
     session: Session,
     system_id: int,

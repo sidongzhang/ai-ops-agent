@@ -107,6 +107,10 @@ class PiRuntime:
             deps.allowed_tools=allowed_tools(opts['followup_profile'])
         if chat_only: deps.allowed_tools=frozenset()
         directory=[t for t in pi_tool_directory() if deps.allowed_tools is None or t['name'] in deps.allowed_tools]
+        if not deps.resource_query:
+            directory = [t for t in directory if t['name'] != 'query_resource_overview']
+        elif deps.descriptor.get('local') is not True:
+            directory = [t for t in directory if t['name'] != 'query_prometheus']
         binding = register_binding(deps.scope, deps)
         from ..harness.chat_profile import CHAT_RULES,chat_prompt
         body = {'run_id':run_id, 'scope':{'org_id':request.org_id,'system_id':request.system_id},

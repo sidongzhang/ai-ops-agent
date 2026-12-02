@@ -81,7 +81,7 @@ function workflowActionLabel(item) {
 
 function workflowStatusLabel(status) {
   return {
-    pending: '待审批',
+    pending: '待确认',
     approved: '执行中',
     done: '已执行',
     rejected: '已拒绝',

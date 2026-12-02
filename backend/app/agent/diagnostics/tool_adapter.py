@@ -36,6 +36,14 @@ def bind_tool(spec):
 
 
 async def prepare_allowed_tool(ctx, definition):
+    if definition.name == 'query_business_mysql' and not getattr(ctx.deps, 'business_mysql_query', None):
+        return None
+    if definition.name == 'query_prometheus' and ctx.deps.resource_query and ctx.deps.descriptor.get('local') is not True:
+        return None
+    if definition.name == 'query_resource_overview' and not ctx.deps.resource_query:
+        return None
+    if ctx.deps.descriptor.get('local') is not True and definition.name in {'query_business_data', 'query_business_dataset'}:
+        return None
     allowed = getattr(ctx.deps, 'allowed_tools', None)
     return definition if allowed is None or definition.name in allowed else None
 

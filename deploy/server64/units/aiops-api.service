@@ -1,0 +1,21 @@
+[Unit]
+Description=AIOps api
+PartOf=aiops.target
+After=aiops-postgres.service aiops-redis.service aiops-embedding.service
+Requires=aiops-postgres.service aiops-redis.service aiops-embedding.service
+
+[Service]
+Type=simple
+WorkingDirectory=/data/zhangsidong/ai-ops-agent/repo/backend
+EnvironmentFile=/data/zhangsidong/ai-ops-agent/config/app.env
+Environment=PATH=/data/zhangsidong/ai-ops-agent/repo/backend/.venv/bin:/data/zhangsidong/ai-ops-agent/runtime/services/bin:/data/zhangsidong/.local/bin:/usr/bin:/bin
+
+ExecStart=/data/zhangsidong/ai-ops-agent/repo/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 18000 --workers 1 --timeout-graceful-shutdown 45
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=120
+StandardOutput=append:/data/zhangsidong/ai-ops-agent/logs/api.log
+StandardError=append:/data/zhangsidong/ai-ops-agent/logs/api.log
+
+[Install]
+WantedBy=aiops.target

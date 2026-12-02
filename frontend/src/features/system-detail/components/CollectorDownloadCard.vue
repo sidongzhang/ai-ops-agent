@@ -21,7 +21,11 @@ const createdKey = ref(null)
 const createdName = ref('')
 const createdCollectorId = ref(null)
 const showDeploy = ref(false)
+const redownloadOpen = ref(false)
+const redownloadCollector = ref(null)
+const redownloadKey = ref('')
 const formName = ref('')
+const bundleTarget = ref('windows')
 
 // 优先使用显式配置；未配置时退回当前控制台地址，避免生产环境生成空 PLATFORM_URL。
 const platformUrl = (
@@ -101,7 +105,7 @@ const onboardingAlert = computed(() => {
   if (hasOnlineCollectors.value) {
     return {
       type: 'success',
-      message: '采集器已上线，远程探活、日志读取和受控操作链路可用。',
+      message: '采集器已上线；具体探活、日志和操作能力仍取决于服务配置与授权。',
     }
   }
   if (hasCollectors.value) {
@@ -127,37 +131,15 @@ function formatTime(value) {
 }
 
 function deployCommand(key) {
-  const sysName = props.systemName || '<系统名称>'
   return [
-    '# ===== AIOps 采集器部署脚本 =====',
-    `# 系统：${sysName}`,
-    `# 采集器：${createdName.value || '<采集器名称>'}`,
+    '# Windows x64 + Python 3.12：下载离线包并完整解压',
+    '# 首次：双击 install_and_run_windows.bat；后续：双击 run_collector.bat',
+    '# 安装不联网；运行需要连接平台。Windows 真机待验收。',
     '',
-    '# 方式一：Docker 运行（推荐）',
-    '# 在仓库根目录构建采集器镜像',
-    'docker build -f collector/Dockerfile -t aiops-collector:local .',
-    `docker run -d --restart=unless-stopped \\`,
-    '  --network host \\',
-    `  -v ${collectorContainerName()}-state:/var/lib/aiops-executions \\`,
-    `  -e PLATFORM_URL="${platformUrl}" \\`,
-    `  -e COLLECTOR_KEY="${key}" \\`,
-    `  -e COLLECTOR_INTERVAL="30" \\`,
-    `  --name ${collectorContainerName()} \\`,
-    `  aiops-collector:local`,
+    '# 其他平台需另行取得项目源码；不使用 Windows 离线包安装',
+    deployCommandDocker(key),
     '',
-    '# 方式二：直接运行 Python 采集器（Linux / macOS）',
-    '# pip install requests websockets',
-    `PLATFORM_URL="${platformUrl}" COLLECTOR_KEY="${key}" COLLECTOR_INTERVAL=30 python collector/run.py`,
-    '',
-    '# 方式三：Windows — 推荐下载采集包后双击 install_and_run_windows.bat',
-    '# 或在 PowerShell 中：',
-    `$env:PLATFORM_URL = '${platformUrl}'`,
-    `$env:COLLECTOR_KEY = '${key}'`,
-    `$env:COLLECTOR_INTERVAL = '30'`,
-    'python collector/run.py',
-    '',
-    '# 方式四：单次运行测试',
-    `PLATFORM_URL="${platformUrl}" COLLECTOR_KEY="${key}" python collector/run.py --once`,
+    deployCommandPython(key),
   ].join('\n')
 }
 
@@ -183,25 +165,12 @@ function deployCommandPython(key) {
   return `PLATFORM_URL="${platformUrl}" COLLECTOR_KEY="${key}" COLLECTOR_INTERVAL=30 python collector/run.py`
 }
 
-function deployCommandWindowsBat(key) {
-  return [
-    ':: Windows CMD — 在解压后的采集包目录执行',
-    `set "PLATFORM_URL=${platformUrl}"`,
-    `set "COLLECTOR_KEY=${key}"`,
-    'set "COLLECTOR_INTERVAL=30"',
-    'python collector\\run.py',
-  ].join('\n')
+function deployCommandWindowsBat() {
+  return ':: Windows x64 + Python 3.12：完整解压后执行\ninstall_and_run_windows.bat\n:: 以后启动：run_collector.bat'
 }
 
-function deployCommandWindowsPs1(key) {
-  return [
-    '# Windows PowerShell — 在解压后的采集包目录执行',
-    `# 不要用 Linux 写法：PLATFORM_URL=xxx python ...（PowerShell 不支持）`,
-    `$env:PLATFORM_URL = '${platformUrl}'`,
-    `$env:COLLECTOR_KEY = '${key}'`,
-    `$env:COLLECTOR_INTERVAL = '30'`,
-    'python collector/run.py',
-  ].join('\n')
+function deployCommandWindowsPs1() {
+  return '# 首次双击 install_and_run_windows.bat 完成离线安装\n# 后续在解压目录执行：\n.\\run_collector.ps1'
 }
 
 async function loadCollectors() {
@@ -237,24 +206,46 @@ async function createCollector() {
   }
 }
 
-async function downloadBundle() {
-  if (!createdKey.value || !createdCollectorId.value) return message.warning('当前页面没有可用的采集器密钥')
+function openRedownload(collector) {
+  redownloadCollector.value = collector
+  redownloadKey.value = ''
+  redownloadOpen.value = true
+}
+
+function closeRedownload() {
+  redownloadOpen.value = false
+  redownloadKey.value = ''
+}
+
+async function redownloadBundle() {
+  if (!redownloadKey.value.trim()) return message.warning('请填写原采集器密钥')
+  if (await downloadBundle(redownloadCollector.value?.id, redownloadKey.value.trim())) closeRedownload()
+}
+
+async function downloadBundle(id = createdCollectorId.value, key = createdKey.value) {
+  if (!key || !id) return message.warning('当前页面没有可用的采集器密钥')
   bundleLoading.value = true
   try {
     const { data } = await api.post(
-      `/systems/${props.systemId}/collectors/${createdCollectorId.value}/bundle`,
-      { collector_key: createdKey.value },
+      `/systems/${props.systemId}/collectors/${id}/bundle`,
+      { collector_key: key, target: bundleTarget.value },
       { responseType: 'blob' },
     )
     const url = URL.createObjectURL(data)
     const link = document.createElement('a')
     link.href = url
-    link.download = `collector-${createdCollectorId.value}.zip`
+    link.download = `collector-${bundleTarget.value === 'docker' ? 'docker' : 'windows-x64-py312'}-${id}.zip`
     link.click()
     URL.revokeObjectURL(url)
-    message.success('采集器安装包已生成')
+    message.success(bundleTarget.value === 'docker' ? 'Docker 监控包已下载，请按包内说明部署' : 'Windows 离线采集包已生成，Windows 真机待验收')
+    return true
   } catch (error) {
-    message.error(error?.response?.data?.detail || '安装包生成失败')
+    let detail = error?.response?.data?.detail
+    if (error?.response?.data instanceof Blob) {
+      try { detail = JSON.parse(await error.response.data.text()).detail } catch { /* Use fallback message. */ }
+    }
+    message.error(typeof detail === 'string' ? detail : 'Windows离线包生成失败，请联系管理员检查依赖包是否准备齐全')
+    return false
   } finally {
     bundleLoading.value = false
   }
@@ -310,6 +301,14 @@ onMounted(loadCollectors)
 
 <template>
   <a-card class="panel-card collector-card">
+    <a-modal :open="redownloadOpen" title="重新下载采集包" ok-text="下载" cancel-text="取消"
+      :confirm-loading="bundleLoading" @ok="redownloadBundle" @cancel="closeRedownload">
+      <p>为“{{ redownloadCollector?.name }}”重新生成安装包，保留原采集器身份，不创建或更换密钥。</p>
+      <p>请输入此前保存的原密钥（旧采集包启动脚本中也有）。只用于本次校验，不在浏览器持久保存。</p>
+      <a-input-password v-model:value="redownloadKey" placeholder="原采集器密钥" autocomplete="off" />
+      <a-select v-model:value="bundleTarget" style="width:100%;margin-top:12px" :options="[{ value: 'windows', label: 'Windows 离线监控包' }, { value: 'docker', label: 'Docker 监控包' }]" />
+      <p>Windows 包需 Python 3.12 x64；Docker 包在对方服务器构建，首次构建需要联网。运行均需连接平台。</p>
+    </a-modal>
     <template #title>
       <div class="card-title">
         <span>采集器管理</span>
@@ -347,7 +346,7 @@ onMounted(loadCollectors)
           <li>采集器要装在<strong>能访问被监控服务</strong>的网络里（通常是客户服务器或业务内网机器）。</li>
           <li>服务地址填<strong>目标服务的真实 IP:端口</strong>，从采集器机器能 curl / telnet 通为准。</li>
           <li>只有「服务和采集器在同一台机器」时，才填 <code>127.0.0.1</code>；填平台地址或 localhost 都会失败。</li>
-          <li>对方是 Windows 时，下载采集包后双击 <code>install_and_run_windows.bat</code>。</li>
+          <li>对方是 Windows 时，使用 Windows x64＋Python 3.12 离线包，完整解压后双击 <code>install_and_run_windows.bat</code>；安装不联网，运行需联网。</li>
         </ul>
       </div>
 
@@ -394,6 +393,7 @@ onMounted(loadCollectors)
           </div>
         </div>
         <div class="collector-actions">
+          <a-button size="small" @click.stop="openRedownload(item)">下载采集包</a-button>
           <a-button
             size="small"
             :loading="testingId === item.id"
@@ -441,7 +441,8 @@ onMounted(loadCollectors)
           <div class="key-box">
             <code class="key-value">{{ createdKey }}</code>
             <a-button size="small" type="link" @click="copyText(createdKey)">复制</a-button>
-            <a-button size="small" type="primary" :loading="bundleLoading" @click="downloadBundle">下载采集包</a-button>
+            <a-select v-model:value="bundleTarget" style="width:220px" :options="[{ value: 'windows', label: 'Windows 离线监控包' }, { value: 'docker', label: 'Docker 监控包' }]" />
+            <a-button size="small" type="primary" :loading="bundleLoading" @click="downloadBundle()">下载采集包</a-button>
           </div>
         </template>
       </a-alert>
@@ -473,10 +474,28 @@ onMounted(loadCollectors)
       <div class="deploy-info">
         <h4 class="deploy-title">部署方式</h4>
 
+        <a-alert type="info" show-icon message="Windows 离线安装，运行仍需联网"
+          description="完整解压后双击 install_and_run_windows.bat，自动创建独立 .venv；无需现场 pip 下载。仅支持 Windows x64＋Python 3.12，不支持本包用于其他系统。Windows 真机待验收。保留窗口运行，关闭即停止。" />
+        <!-- Windows -->
+        <div class="cmd-block">
+          <div class="cmd-header">
+            <span class="cmd-label">Windows x64＋Python 3.12（离线安装）</span>
+            <a-button size="small" type="link" @click="copyText(deployCommandWindowsPs1())">复制 PowerShell</a-button>
+          </div>
+          <pre class="cmd-code">{{ deployCommandWindowsPs1() }}</pre>
+          <div class="cmd-header" style="margin-top:8px">
+            <span class="cmd-label">或 CMD</span>
+            <a-button size="small" type="link" @click="copyText(deployCommandWindowsBat())">复制 CMD</a-button>
+          </div>
+          <pre class="cmd-code">{{ deployCommandWindowsBat() }}</pre>
+        </div>
+
+        <a-collapse ghost>
+          <a-collapse-panel key="source-platforms" header="其他平台部署（需另行取得项目源码，不使用此 Windows 离线包）">
         <!-- Docker -->
         <div class="cmd-block">
           <div class="cmd-header">
-            <span class="cmd-label">方式一：Docker 运行（推荐）</span>
+            <span class="cmd-label">Docker 运行（其他平台，需项目源码与联网构建）</span>
             <a-button size="small" type="link" @click="copyText(deployCommandDocker(createdKey))">复制</a-button>
           </div>
           <pre class="cmd-code">{{ deployCommandDocker(createdKey) }}</pre>
@@ -485,26 +504,14 @@ onMounted(loadCollectors)
         <!-- Python (Linux/macOS) -->
         <div class="cmd-block">
           <div class="cmd-header">
-            <span class="cmd-label">方式二：Python 直接运行（Linux / macOS）</span>
+            <span class="cmd-label">Python 直接运行（Linux / macOS，需源码及依赖）</span>
             <a-button size="small" type="link" @click="copyText(deployCommandPython(createdKey))">复制</a-button>
           </div>
           <pre class="cmd-code">{{ deployCommandPython(createdKey) }}</pre>
         </div>
 
-        <!-- Windows -->
-        <div class="cmd-block">
-          <div class="cmd-header">
-            <span class="cmd-label">方式三：Windows（推荐下载采集包一键运行）</span>
-            <a-button size="small" type="link" @click="copyText(deployCommandWindowsPs1(createdKey))">复制 PowerShell</a-button>
-          </div>
-          <pre class="cmd-code">{{ deployCommandWindowsPs1(createdKey) }}</pre>
-          <div class="cmd-header" style="margin-top:8px">
-            <span class="cmd-label">或 CMD</span>
-            <a-button size="small" type="link" @click="copyText(deployCommandWindowsBat(createdKey))">复制 CMD</a-button>
-          </div>
-          <pre class="cmd-code">{{ deployCommandWindowsBat(createdKey) }}</pre>
-        </div>
-
+          </a-collapse-panel>
+        </a-collapse>
         <a-collapse ghost>
           <a-collapse-panel key="full" header="查看完整部署脚本">
             <div class="cmd-header">

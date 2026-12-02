@@ -1,0 +1,13 @@
+AIOps接收端已按你们的《生产日报结构化数据与AIOps接口设计》v2完成适配。
+
+1. 可直接发送你们文档中的顶层JSON，window、generated_at、schema_version等不需要迁移到context；summary和正文可省略。旧格式继续兼容。
+2. 日报POST /openapi/v1/production/daily，schema_version=production-daily.v2、report_type=DAILY；周报用/production/weekly、production-weekly.v2、WEEKLY。
+3. 返回201和受理回执；发送超时可先GET /openapi/v1/production/receipts/{request_id}核实，返回200。旧GET /messages/{request_id}仍可用。回查需report:read或message:read权限。
+4. 同编号同内容幂等，不同内容409；更正用新编号并以supersedes关联原编号。单份最多10MiB，目前没有分片组装，不能只上传第一页。
+5. 我们保留原始业务data，按需提供给Agent，不自动生成摘要、不连接你们业务数据库。状态按快照解释，不把流程、Run、TCAT混算，不把Mock当真实结果；复杂跨日报状态合并与关联统计还未全部实现。
+
+请你们下一步完成源侧统计和关联、data_quality、逐异常台账及回执、冻结上传和有界重试。先提供正常、失败后恢复、部分缺失、最大规模四类脱敏样例与预期结果，并确认窗口、时区及字节数。不要把周报做成7份活跃流程／持续异常快照的简单相加。
+
+请先阅读随包接入说明及JSON示例，再约定独立测试系统和凭据联调；Token单独传递，不放日报或代码。测试通过后再开启真实20点定时上报。日报HTTP上传不依赖采集器在线，Prometheus指标链路独立。
+
+当前接收端通过隔离协议与回归测试；尚未对接你们新的真实日报，也未进行真实模型问答验收。真实发送、源统计核对及问答费用另行确认。

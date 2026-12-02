@@ -145,6 +145,19 @@ def submit_open_message(
     related_extra: dict | None = None,
     receipt_id: str | None = None,
 ) -> SystemMessage:
+    if message_type in {'daily_report', 'weekly_report', 'monthly_report'}:
+        from app.services.external_reports import accept
+        try:
+            content = json.loads(body.content)
+        except (ValueError, TypeError):
+            content = {}
+        if not isinstance(content, dict):
+            content = {}
+        report = {'request_id': body.request_id, 'title': body.title, 'summary': body.summary,
+            'period': content.get('period', ''), 'context': {**body.context, **(content.get('context') or {})},
+            'data': content.get('data', {}), 'body': content.get('body', '') if 'data' in content else body.content,
+            'supersedes': content.get('supersedes', '')}
+        return accept(session, system, token, report, message_type)[1]
     existing = find_message_by_request_id(session, system.id, body.request_id)
     if existing:
         if receipt_id:
@@ -234,47 +247,8 @@ def submit_open_production_report(
     *,
     message_type: str,
 ) -> SystemMessage:
-    from .production_receipts import claim
-    receipt_id, existing = claim(session, system, body, message_type)
-    if existing:
-        return existing
-    report_name = {
-        "daily_report": "生产日报",
-        "weekly_report": "生产周报",
-        "monthly_report": "生产月报",
-    }.get(message_type, "生产报告")
-    title = body.title.strip() or f"{system.name}{report_name}"
-    content = json.dumps(
-        {
-            "period": body.period,
-            "summary": body.summary,
-            "data": body.data,
-            "context": body.context,
-        },
-        ensure_ascii=False,
-        indent=2,
-    )
-    return submit_open_message(
-        session,
-        system,
-        token,
-        OpenMessageIn(
-            request_id=body.request_id,
-            title=title,
-            summary=body.summary or f"外部系统提交{report_name}，等待平台加工。",
-            content=content,
-            severity="info",
-            need_llm_process=True,
-            context={**body.context, "period": body.period},
-        ),
-        message_type=message_type,
-        receipt_id=receipt_id,
-        related_extra={
-            "processing_kind": "production_report",
-            "notify_after_processing": True,
-            "period": body.period,
-        },
-    )
+    from app.services.external_reports import accept
+    return accept(session, system, token, body, message_type)[1]
 
 
 def update_open_message_status(

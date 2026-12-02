@@ -1,0 +1,21 @@
+[Unit]
+Description=AIOps beat
+PartOf=aiops.target
+After=aiops-worker.service
+Requires=aiops-worker.service
+
+[Service]
+Type=simple
+WorkingDirectory=/data/zhangsidong/ai-ops-agent/repo/backend
+EnvironmentFile=/data/zhangsidong/ai-ops-agent/config/app.env
+Environment=PATH=/data/zhangsidong/ai-ops-agent/repo/backend/.venv/bin:/data/zhangsidong/ai-ops-agent/runtime/services/bin:/data/zhangsidong/.local/bin:/usr/bin:/bin
+
+ExecStart=/data/zhangsidong/ai-ops-agent/repo/backend/.venv/bin/celery -A app.workers.celery:celery beat --loglevel=INFO --schedule=/data/zhangsidong/ai-ops-agent/data/celerybeat-schedule
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=120
+StandardOutput=append:/data/zhangsidong/ai-ops-agent/logs/beat.log
+StandardError=append:/data/zhangsidong/ai-ops-agent/logs/beat.log
+
+[Install]
+WantedBy=aiops.target

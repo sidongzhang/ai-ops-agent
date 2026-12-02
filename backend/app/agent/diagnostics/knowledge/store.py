@@ -29,7 +29,7 @@ from ...harness.performance import measured
 
 log = logging.getLogger(__name__)
 
-DOCS_ROOT = Path(__file__).parent / "docs"
+DOCS_ROOT = Path(settings.knowledge_docs_dir) if settings.knowledge_docs_dir.strip() else Path(__file__).parent / "docs"
 CHUNK_SIZE = 400
 CHUNK_OVERLAP = 60
 CHUNK_MIN_CHARS = 120    # 过短的片段（标题碎片）会被合并进相邻块，不单独进索引

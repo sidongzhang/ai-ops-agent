@@ -42,6 +42,14 @@ class ToolResult:
 
 
 def authorize(spec, ctx, arguments):
+    if spec.name == 'query_business_mysql' and not getattr(ctx.deps, 'business_mysql_query', None):
+        return '此系统未配置或未测试通过平台数据库连接'
+    if spec.name == 'query_prometheus' and getattr(ctx.deps, 'resource_query', None) and ctx.deps.descriptor.get('local') is not True:
+        return '此远程入口使用query_resource_overview或query_prometheus_metrics；旧查询不可用不表示需要重新绑定'
+    if spec.name == 'query_resource_overview' and not getattr(ctx.deps, 'resource_query', None):
+        return '当前入口未启用OPS资源查询'
+    if ctx.deps.descriptor.get('local') is not True and spec.name in {'query_business_data', 'query_business_dataset'}:
+        return '外部业务SQL通道已关闭，请使用query_uploaded_reports'
     deps = ctx.deps
     services = deps.descriptor.get('services', [])
     followup = getattr(deps, 'followup_profile', None)
@@ -49,7 +57,8 @@ def authorize(spec, ctx, arguments):
     if targets and arguments.get('service') and arguments['service'] not in targets:
         return '本轮只允许检查追问对应的服务，请勿扩大排查对象'
     service = arguments.get('service')
-    if service and service not in {s.get('name') for s in services}:
+    host_resource = spec.name == 'query_resource_overview' and service in ('主机', 'host')
+    if service and not host_resource and service not in {s.get('name') for s in services}:
         return '服务未在当前系统登记，拒绝访问'
     if spec.name == 'run_kafka_command':
         denied = kafka_command_denied(arguments['subcommand'])

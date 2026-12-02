@@ -2,7 +2,6 @@
 import asyncio
 import logging
 import shlex
-import socket
 import subprocess
 import time
 
@@ -195,9 +194,13 @@ async def _execute_redis_command(state: dict, action: dict) -> str:
 
 
 def _exec_restart_container(container: str) -> str:
+    from app.core.shared_path import ensure_shared_path
+    ensure_shared_path()
+    from operation_boundaries import assert_business_target
+    container_id = assert_business_target('container', container, platform_host=True, runtime=True)
     started_at = time.monotonic()
     result = subprocess.run(
-        ["docker", "restart", container],
+        ["docker", "restart", container_id],
         capture_output=True,
         text=True,
         timeout=30,
@@ -211,6 +214,10 @@ def _exec_restart_container(container: str) -> str:
 
 def _exec_restart_systemd(unit: str) -> str:
     started_at = time.monotonic()
+    from app.core.shared_path import ensure_shared_path
+    ensure_shared_path()
+    from operation_boundaries import assert_business_target
+    assert_business_target('systemd', unit, platform_host=True, runtime=True)
     safe_unit = shlex.quote(unit)
     result = subprocess.run(
         ["sh", "-c", f"systemctl restart {safe_unit} && systemctl is-active {safe_unit}"],
@@ -226,23 +233,7 @@ def _exec_restart_systemd(unit: str) -> str:
 
 
 def _exec_redis_command(action: dict) -> str:
-    command = action.get("args", {}).get("command", "").strip()
-    if not command:
-        raise RuntimeError("未指定 Redis 命令（args.command）")
-    first = command.upper().split()[0]
-    two = " ".join(command.upper().split()[:2])
-    if first not in _REDIS_CMD_ALLOWLIST and two not in _REDIS_CMD_ALLOWLIST:
-        raise RuntimeError(f"Redis 命令「{command}」不在允许执行的范围内（仅限运维类命令）")
-    parts = command.strip().split()
-    resp = f"*{len(parts)}\r\n" + "".join(f"${len(p)}\r\n{p}\r\n" for p in parts)
-    try:
-        with socket.create_connection(("localhost", 6379), timeout=5) as conn:
-            conn.sendall(resp.encode())
-            raw = conn.recv(4096).decode("utf-8", errors="replace").strip()
-    except Exception as exc:
-        raise RuntimeError(f"Redis 连接失败: {exc}") from exc
-    log.info("[workflow] redis command: %s → %s", command, raw)
-    return f"✅ Redis 命令 `{command}` 执行成功。\n\n服务器响应：`{raw}`"
+    raise PermissionError("本机 Redis 为运维平台依赖，Agent 不得执行写命令；可继续只读查询")
 
 
 def _format_manual_result(action: dict) -> str:

@@ -116,6 +116,10 @@ watch(
 )
 
 const EVIDENCE_LABELS = {
+  query_uploaded_reports: '外部原始报告',
+  query_mysql_metrics: 'MySQL运行与存储指标',
+  query_prometheus_metrics: 'Prometheus指标目录与样本',
+  query_resource_overview: '服务资源观测',
   health_check: '健康检查',
   read_logs: '日志分析',
   search_logs: '日志检索',
@@ -136,7 +140,7 @@ const ACTION_LABELS = {
 }
 
 const STATUS_LABELS = {
-  pending: '待审批',
+  pending: '待确认',
   approved: '执行中',
   done: '已执行',
   unrecovered: '已执行·未恢复',
@@ -383,9 +387,9 @@ function requestRestart(name) {
             <li v-for="step in message.action.manual_steps" :key="step">{{ step }}</li>
           </ol>
 
-          <!-- 待审批：显示批准/拒绝 -->
+          <!-- 待确认：显示批准/拒绝 -->
           <div v-if="message.status === 'pending'" class="action-card__btns">
-            <a-button type="primary" size="small" :disabled="!canApproveAction(message)" @click="decide(index, true)">✅ 批准执行</a-button>
+            <a-button type="primary" size="small" :disabled="!canApproveAction(message)" @click="decide(index, true)">输入密码确认</a-button>
             <a-button size="small" danger @click="decide(index, false)">❌ 拒绝</a-button>
           </div>
 

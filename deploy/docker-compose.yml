@@ -1,5 +1,7 @@
 services:
   platform-db:
+    labels:
+      aiops.role: control-plane
     image: pgvector/pgvector:pg16
     ports:
       - "5432:5432"
@@ -16,6 +18,8 @@ services:
       retries: 10
 
   platform-redis:
+    labels:
+      aiops.role: control-plane
     image: redis:7-alpine
     ports:
       - "6380:6379"   # 6380 避免与其他 Redis 实例冲突
@@ -26,6 +30,8 @@ services:
       retries: 5
 
   platform-api:
+    labels:
+      aiops.role: control-plane
     build:
       context: ..
       dockerfile: backend/Dockerfile
@@ -51,6 +57,8 @@ services:
       retries: 10
 
   platform-worker:
+    labels:
+      aiops.role: control-plane
     build:
       context: ..
       dockerfile: backend/Dockerfile
@@ -69,11 +77,15 @@ services:
         condition: service_healthy
 
   platform-diagnosis-worker:
+    labels:
+      aiops.role: control-plane
     extends:
       service: platform-worker
     command: celery -A app.workers.celery.celery worker -Q diagnoses -n diagnosis@%h --concurrency=2 --loglevel=INFO
 
   platform-beat:
+    labels:
+      aiops.role: control-plane
     build:
       context: ..
       dockerfile: backend/Dockerfile
@@ -89,6 +101,8 @@ services:
         condition: service_healthy
 
   platform-web:
+    labels:
+      aiops.role: control-plane
     build:
       context: ..
       dockerfile: frontend/Dockerfile

@@ -121,7 +121,7 @@ def _compact_business_context(context: dict) -> dict:
     `recent_abnormal_runs` / `file_summary` / `artifact_summary` 这类明细数组
     占了快照体积的 60%~75%，但它们几乎每轮都会被原样重发给模型。
     这里把它们折成汇总；明细仍完整保存在 diagnosis_reports.business_context 里，
-    需要时模型可以用 query_business_dataset 按需查询。
+    业务明细以query_uploaded_reports取得的原始报告为准，快照不替代报告。
     """
     compact = dict(context)
 
@@ -178,14 +178,14 @@ def _external_diagnosis_question(
         lines.extend([
             "",
             "以下是 ALGP 在发起诊断时采集的只读任务快照摘要（明细已折叠，需要具体数字时"
-            "请用 query_business_dataset 查对应数据集）。它是本次诊断的业务证据；"
+            "请用 query_uploaded_reports 查已上传的原始报告）。此快照只作定位线索，不替代日报事实；"
             "若 run_match.matched=false，必须明确说明未匹配到具体运行实例，不得把 recent_abnormal_runs 当作当前任务：",
             context_json,
         ])
     # 快照瘦身：这段内容会被**每次请求**重发且无法命中前缀缓存（属请求级内容），
     # 18000 字符 ≈4.5k tokens 太重；压到 8000 并在结尾提示"明细按需查数据集"，
     # 让模型用 query_business_dataset 取细节，而不是把整份快照背在上下文里。
-    lines.append("（以上为上下文快照，字段有限；需要明细/更多字段时请用业务数据集按需查询）")
+    lines.append("（以上为定位上下文；业务数量与明细须用query_uploaded_reports查询来源报告，外部业务SQL已停用；没有上报就说明缺口。）")
     return "\n".join(lines)[:8000]
 
 
@@ -268,7 +268,10 @@ def create_external_diagnosis(
             business_context=business_context or None,
             submission_id=submission_id,
             job_question=_external_diagnosis_question(body.question.strip(), message, body.business_context),
-            job_options={"model_mode": body.model_mode, "follow_up_report_id": body.follow_up_report_id, "images": images},
+            # Capability is set by this authenticated route, never by external
+            # business_context. Resource reads retain token-bound org/system
+            # and the existing owner-confirmed Prometheus target scope.
+            job_options={"model_mode": body.model_mode, "follow_up_report_id": body.follow_up_report_id, "images": images, "ops_resources": True},
         )
     except NeedsDiagnosis as exc:
         abandon(session,submission_id)
@@ -352,7 +355,7 @@ def resume_external_diagnosis(
             identity.system.org_id,
             actor_id=actor_id,
             force_refresh=opts.force_refresh,
-            job_options={"model_mode": opts.model_mode},
+            job_options={"model_mode": opts.model_mode, "ops_resources": True},
         )
     except ResumeNotPossible as exc:
         raise HTTPException(409, str(exc))
@@ -539,6 +542,17 @@ def create_daily_production_report(
     return submit_open_production_report(session, identity.system, identity.token, body, message_type="daily_report")
 
 
+@router.get('/production/receipts/{request_id}')
+def production_receipt(request_id: str, identity: OpenApiIdentity = Depends(require_openapi_identity),
+                       session: Session = Depends(get_session)):
+    require_any_scope(identity, ['message:read', 'report:read'])
+    from app.services.external_reports import get_receipt
+    try:
+        return get_receipt(session, identity.system.id, identity.system.org_id, request_id)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
 @router.post("/production/weekly", response_model=SystemMessageOut, status_code=status.HTTP_201_CREATED)
 def create_weekly_production_report(
     body: OpenProductionReportIn,
@@ -694,3 +708,54 @@ def external_mode(chat_id:str,body:ChatMode,identity:OpenApiIdentity=Depends(req
     require_scope(identity,'diagnosis:run')
     from app.services.diagnostics.routing import set_mode
     return chat_call(set_mode,session,identity.system.id,identity.system.org_id,chat_id,body.interaction_mode)
+
+
+@router.get('/operations/{workflow_id}/confirmation')
+def external_operation_challenge(workflow_id: int, identity: OpenApiIdentity = Depends(require_openapi_identity), session: Session = Depends(get_session)):
+    require_scope(identity, 'diagnosis:read')
+    from app.models.workflows import ActionWorkflow
+    from app.services.workflows.confirmation import challenge
+    workflow = session.get(ActionWorkflow, workflow_id)
+    if not workflow or workflow.system_id != identity.system.id or workflow.org_id != identity.system.org_id:
+        raise HTTPException(404, '操作不存在')
+    return challenge(workflow, identity.system)
+
+
+from pydantic import BaseModel, Field
+class ExternalConfirmation(BaseModel):
+    proof: str = Field(repr=False, max_length=12000)
+
+
+@router.post('/operations/{workflow_id}/confirm')
+async def external_confirm_operation(workflow_id: int, body: ExternalConfirmation, identity: OpenApiIdentity = Depends(require_openapi_identity), session: Session = Depends(get_session)):
+    require_scope(identity, 'diagnosis:read')
+    from app.schemas.workflows import WorkflowDecision
+    from app.services.workflows.service import decide_workflow
+    try:
+        return await decide_workflow(session, identity.system.id, workflow_id, identity.system.org_id,
+            WorkflowDecision(approved=True, proof=body.proof), None)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc))
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@router.get('/operation-resources')
+def external_operation_resources(identity: OpenApiIdentity = Depends(require_openapi_identity), session: Session = Depends(get_session)):
+    require_scope(identity, 'diagnosis:read')
+    from app.models.systems import Service
+    from sqlmodel import select
+    return [{'service': s.name, 'resource': s.config.get('container') or s.config.get('systemd_unit') or s.name}
+        for s in session.exec(select(Service).where(Service.system_id == identity.system.id, Service.enabled == True)).all()]
+
+
+@router.get('/operations/{workflow_id}')
+def external_operation_status(workflow_id: int, identity: OpenApiIdentity = Depends(require_openapi_identity), session: Session = Depends(get_session)):
+    require_scope(identity, 'diagnosis:read')
+    from app.services.workflows.service import get_workflow
+    try:
+        return get_workflow(session, identity.system.id, workflow_id, identity.system.org_id)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc))

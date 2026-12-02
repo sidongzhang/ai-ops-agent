@@ -33,6 +33,11 @@ def configure_target(session:Session,system_id:int,service_id:int,org_id:int,bod
     lock_system(session,system_id,org_id)
     service=session.get(Service,service_id)
     if not service or service.system_id!=system.id:raise LookupError('服务不存在')
+    if body.target_type != 'none':
+        from app.core.shared_path import ensure_shared_path
+        ensure_shared_path()
+        from operation_boundaries import assert_business_target
+        assert_business_target(body.target_type, body.target, platform_host=system.local)
     config=dict(service.config or {})
     old={k:config.get(k,'') for k in ('container','systemd_unit')}
     for key in ('container','systemd_unit'):config.pop(key,None)

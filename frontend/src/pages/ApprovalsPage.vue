@@ -1,4 +1,5 @@
 <script setup>
+import { confirmOperation } from '../features/diagnostics/confirmOperation'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { Modal, message } from 'ant-design-vue'
@@ -30,7 +31,7 @@ const ACTION_LABELS = {
 }
 
 const STATUS_LABELS = {
-  pending: '待审批',
+  pending: '待确认',
   approved: '执行中',
   done: '已执行',
   rejected: '已拒绝',
@@ -140,22 +141,13 @@ function onProcessedPageChange(page, size) {
   load()
 }
 
-function confirmApprove(item) {
-  // 批准即对生产下发处置动作（含重启 / Redis 命令），不能裸点击执行
-  Modal.confirm({
-    title: '批准并立即执行该处置提案？',
-    content: `${actionSummary(item)}\n${item.proposed_action?.impact || '执行操作可能影响正在运行的业务，请确认影响范围。'}${item.question ? `\n触发问题：${item.question}` : ''}`,
-    okText: '批准并执行',
-    okType: 'danger',
-    cancelText: '取消',
-    onOk: () => decide(item, true),
-  })
-}
+function confirmApprove(item) { return decide(item, true) }
 
 async function decide(item, approved) {
   actionKey.value = `${item.id}-${approved ? 'approve' : 'reject'}`
   try {
-    const { data } = await api.post(`/systems/${item.system_id}/workflow/${item.id}/decision`, { approved }, { timeout: 130000 })
+    const data = approved ? await confirmOperation(item.system_id, item.id) : (await api.post(`/systems/${item.system_id}/workflow/${item.id}/decision`, { approved: false })).data
+    if (!data) return
     if (focused.value?.id === data.id) { focused.value = data; activeTab.value = data.status === 'pending' ? 'pending' : 'processed' }
     const labels = { done: '操作完成，探活通过', unrecovered: '操作完成，探活未通过', unknown: '执行结果未知，请人工核实', expired: '申请已过期', invalidated: '配置已变更，请重新申请', approved: '正在执行及回查', rejected: '已拒绝' }
     message.info(labels[data.status] || data.execution_result || '状态已更新')
@@ -184,8 +176,8 @@ watch(() => [route.query.system, route.query.workflow], load)
   <div class="approvals-page">
     <div class="page-header">
       <div>
-        <h2 class="page-title">审批中心</h2>
-        <p class="page-sub">集中处理 AI 修复提案，查看历史审批与执行结果</p>
+        <h2 class="page-title">运维操作</h2>
+        <p class="page-sub">集中处理 AI 修复提案，查看密码确认与执行记录</p>
       </div>
       <div class="header-actions">
         <a-button v-if="focused" @click="clearFocus">查看全部申请</a-button>
@@ -199,7 +191,7 @@ watch(() => [route.query.system, route.query.workflow], load)
 
     <div class="tab-row">
       <button :class="['tab-chip', { active: activeTab === 'pending' }]" @click="activeTab = 'pending'">
-        待审批
+        待确认
         <span v-if="pending.length" class="chip-count">{{ pending.length }}</span>
       </button>
       <button :class="['tab-chip', { active: activeTab === 'processed' }]" @click="activeTab = 'processed'">
@@ -212,7 +204,7 @@ watch(() => [route.query.system, route.query.workflow], load)
 
     <div v-else-if="visibleItems.length === 0" class="empty-state">
       <div class="empty-icon">{{ activeTab === 'pending' ? '批' : '历' }}</div>
-      <div class="empty-title">{{ activeTab === 'pending' ? '暂无待审批提案' : '暂无已处理记录' }}</div>
+      <div class="empty-title">{{ activeTab === 'pending' ? '暂无待确认提案' : '暂无已处理记录' }}</div>
       <div class="empty-sub">
         {{ activeTab === 'pending'
           ? '在系统详情页发起「请求修复」后，提案会出现在这里'
@@ -234,7 +226,7 @@ watch(() => [route.query.system, route.query.workflow], load)
               {{ item.system_name || `系统 #${item.system_id}` }}
             </button>
             <span class="meta-time">{{ formatTime(item.created_at) }}</span>
-            <span v-if="item.approved_at" class="meta-chip">审批于 {{ formatTime(item.approved_at) }}</span>
+            <span v-if="item.approved_at" class="meta-chip">确认于 {{ formatTime(item.approved_at) }}</span>
           </div>
         </div>
 
@@ -287,7 +279,7 @@ watch(() => [route.query.system, route.query.workflow], load)
             @click="confirmApprove(item)"
           >
             <template #icon><CheckOutlined /></template>
-            批准执行
+            输入密码确认
           </a-button>
         </div>
       </article>

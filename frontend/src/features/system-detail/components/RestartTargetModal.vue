@@ -20,7 +20,7 @@ async function save(){
     <a-select v-model:value="type" style="width:100%;margin:8px 0 16px" :options="[{value:'none',label:'仅监控，不开放重启'},{value:'container',label:'Docker 容器'},{value:'systemd',label:'systemd 服务'}]" @change="target=''" />
     <template v-if="type!=='none'"><label>{{type==='container'?'容器名称或 ID':'systemd 单元名称'}}</label>
       <a-input v-model:value="target" :placeholder="type==='container'?'例如 algp-mysql':'例如 mysql.service'" style="margin:8px 0 16px" />
-      <a-alert type="warning" show-icon message="目标必须属于这个服务" description="本地系统在平台主机执行；远程系统在采集器主机执行。目标变更会使原待审批提案失效，数据库重启可能中断连接和事务。" />
+      <a-alert type="warning" show-icon message="目标必须属于这个服务" description="本地系统在平台主机执行；远程系统在采集器主机执行。目标变更会使原待确认提案失效，数据库重启可能中断连接和事务。" />
     </template>
   </a-modal>
 </template>

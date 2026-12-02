@@ -22,6 +22,8 @@ services:
       retries: 20
 
   redis:
+    labels:
+      aiops.role: control-plane
     image: redis:7-alpine
     ports:
       - "6379:6379"
@@ -63,6 +65,8 @@ services:
       retries: 20
 
   node-exporter:
+    labels:
+      aiops.role: control-plane
     image: prom/node-exporter:latest
     ports:
       - "9100:9100"
@@ -76,6 +80,8 @@ services:
       - /:/rootfs:ro
 
   kafka-exporter:
+    labels:
+      aiops.role: control-plane
     image: danielqsj/kafka-exporter:latest
     command: ["--kafka.server=kafka:9092", "--web.listen-address=:9308"]
     ports:
@@ -85,6 +91,8 @@ services:
         condition: service_healthy
 
   mysqld-exporter:
+    labels:
+      aiops.role: control-plane
     image: prom/mysqld-exporter:latest
     command: ["--config.my-cnf=/.my.cnf", "--web.listen-address=:9104"]
     ports:
@@ -96,6 +104,8 @@ services:
         condition: service_healthy
 
   prometheus:
+    labels:
+      aiops.role: control-plane
     image: prom/prometheus:latest
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"
@@ -115,6 +125,8 @@ services:
         condition: service_started
 
   ollama:
+    labels:
+      aiops.role: control-plane
     image: ollama/ollama:latest
     profiles: ["llm"]
     environment:

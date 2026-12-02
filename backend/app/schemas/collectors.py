@@ -1,5 +1,6 @@
 """Collector schemas."""
 from pydantic import BaseModel, Field
+from typing import Literal
 
 from .health import HealthItem
 
@@ -17,6 +18,7 @@ class CollectorCreated(BaseModel):
 
 class CollectorBundleRequest(BaseModel):
     collector_key: str
+    target: Literal['windows', 'docker'] = 'windows'
 
 
 class CollectorOut(BaseModel):

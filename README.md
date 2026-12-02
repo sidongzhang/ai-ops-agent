@@ -1,5 +1,7 @@
 # AIOps 运行目录
 
+> 正式开发与部署已迁至 64：`/data/zhangsidong/ai-ops-agent/repo`。后续在 64 上修改、验证并推送 GitHub，Mac 旧目录保留作回退副本。维护方法见 [64 服务器维护](docs/DEPLOY-SERVER64.md)。
+
 本仓库包含当前应用、配置、依赖锁文件、运行入口，以及**测试与评测门禁**（`backend/tests`、`evals/`）。
 历史设计文档与一次性验收脚本已移出到 `audit/`。
 

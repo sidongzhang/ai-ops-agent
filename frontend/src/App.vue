@@ -32,7 +32,7 @@ const navSections = [
       { to: '/monitoring', label: '巡检中心', title: '巡检中心', icon: 'monitoring' },
       { to: '/incidents', label: '事故中心', title: '事故中心', icon: 'incidents' },
       { to: '/messages', label: '消息中心', title: '消息中心', icon: 'messages', badge: unreadMessages },
-      { to: '/approvals', label: '审批中心', title: '待审批', icon: 'approvals', badge: pendingApprovals },
+      { to: '/approvals', label: '运维操作', title: '待确认', icon: 'approvals', badge: pendingApprovals },
     ],
   },
   {

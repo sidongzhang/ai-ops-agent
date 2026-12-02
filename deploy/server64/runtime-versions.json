@@ -1,0 +1,242 @@
+[
+  {
+    "name": "_openmp_mutex",
+    "version": "4.5",
+    "build": "20_gnu",
+    "channel": "conda-forge"
+  },
+  {
+    "name": "bzip2",
+    "version": "1.0.8",
+    "build": "hda65f42_10",
+    "channel": "conda-forge"
+  },
+  {
+    "name": "ca-certificates",
+    "version": "2026.11.20",
+    "build": "hbd8a1cb_0",
+    "channel": "conda-forge"
+  },
+  {
+    "name": "keyutils",
+    "version": "1.6.3",
+    "build": "h7cc23a3_1",
+    "channel": "conda-forge"
+  },
+  {
+    "name": "krb5",
+    "version": "1.22.2",
+    "build": "hbc21106_2",
+    "channel": "conda-forge"
+  },
+  {
+    "name": "ld_impl_linux-64",
+    "version": "2.46.1",
+    "build": "bootstrap_ha15bf96_3",
+    "channel": "conda-forge"
+  },
+  {
+    "name": "libedit",
+    "version": "3.1.20260512",
+    "build": "pl5321h373387f_0",
+    "channel": "conda-forge"
+  },
+  {
+    "name": "libexpat",
+    "version": "2.11.0",
+    "build": "hd2095e1_0",
+    "channel": "conda-forge"
+  },
+  {
+    "name": "libffi",
+    "version": "3.7.0",
+    "build": "h81df57d_1",
+    "channel": "conda-forge"
+  },
+  {
+    "name": "libgcc",
+    "version": "16.2.0",
+    "build": "ha9f2e26_7",
+    "channel": "conda-forge"
+  },
+  {
+    "name": "libgcc-ng",
+    "version": "16.2.0",
+    "build": "h69a702a_7",
+    "channel": "conda-forge"
+  },
+  {
+    "name": "libgomp",
+    "version": "16.2.0",
+    "build": "he0feb66_7",
+    "channel": "conda-forge"
+  },
+  {
+    "name": "libiconv",
+    "version": "1.18",
+    "build": "h0cb94f2_3",
+    "channel": "conda-forge"
+  },
+  {
+    "name": "liblzma",
+    "version": "5.8.3",
+    "build": "hb03c661_1",
+    "channel": "conda-forge"
+  },
+  {
+    "name": "libnsl",
+    "version": "2.0.1",
+    "build": "hb9d3cd8_1",
+    "channel": "conda-forge"
+  },
+  {
+    "name": "libpq",
+    "version": "16.16",
+    "build": "hb2dfd55_0",
+    "channel": "conda-forge"
+  },
+  {
+    "name": "libpython",
+    "version": "3.12.16",
+    "build": "ha57cdbe_0_cpython",
+    "channel": "conda-forge"
+  },
+  {
+    "name": "libsqlite",
+    "version": "3.54.1",
+    "build": "h0737f62_101",
+    "channel": "conda-forge"
+  },
+  {
+    "name": "libstdcxx",
+    "version": "16.2.0",
+    "build": "h934c35e_7",
+    "channel": "conda-forge"
+  },
+  {
+    "name": "libuuid",
+    "version": "2.42.4",
+    "build": "hcfc3c73_1",
+    "channel": "conda-forge"
+  },
+  {
+    "name": "libxcrypt",
+    "version": "4.4.38",
+    "build": "h280c20c_0",
+    "channel": "conda-forge"
+  },
+  {
+    "name": "libxml2",
+    "version": "2.15.4",
+    "build": "ha7a5771_2",
+    "channel": "conda-forge"
+  },
+  {
+    "name": "libxml2-16",
+    "version": "2.15.4",
+    "build": "hbdfff7e_2",
+    "channel": "conda-forge"
+  },
+  {
+    "name": "libzlib",
+    "version": "1.3.2",
+    "build": "h25fd6f3_3",
+    "channel": "conda-forge"
+  },
+  {
+    "name": "ncurses",
+    "version": "6.6",
+    "build": "hdb14827_1",
+    "channel": "conda-forge"
+  },
+  {
+    "name": "openssl",
+    "version": "3.6.5",
+    "build": "h781a0a9_0",
+    "channel": "conda-forge"
+  },
+  {
+    "name": "packaging",
+    "version": "26.4",
+    "build": "pyhc364b38_0",
+    "channel": "conda-forge"
+  },
+  {
+    "name": "pgvector",
+    "version": "0.7.4",
+    "build": "h2f8f9d6_0",
+    "channel": "conda-forge"
+  },
+  {
+    "name": "pip",
+    "version": "26.2.2",
+    "build": "pyh8b19718_2",
+    "channel": "conda-forge"
+  },
+  {
+    "name": "postgresql",
+    "version": "16.16",
+    "build": "h67b7a7f_0",
+    "channel": "conda-forge"
+  },
+  {
+    "name": "python",
+    "version": "3.12.16",
+    "build": "h5f976f7_0_cpython",
+    "channel": "conda-forge"
+  },
+  {
+    "name": "readline",
+    "version": "8.3",
+    "build": "hd6e31c0_1",
+    "channel": "conda-forge"
+  },
+  {
+    "name": "redis-server",
+    "version": "8.12.0",
+    "build": "h89b2107_0",
+    "channel": "conda-forge"
+  },
+  {
+    "name": "setuptools",
+    "version": "84.2.1",
+    "build": "pyhe730653_0",
+    "channel": "conda-forge"
+  },
+  {
+    "name": "tk",
+    "version": "8.6.13",
+    "build": "noxft_h1df4ec4_4",
+    "channel": "conda-forge"
+  },
+  {
+    "name": "tzcode",
+    "version": "2026f",
+    "build": "hebe6cf0_0",
+    "channel": "conda-forge"
+  },
+  {
+    "name": "tzdata",
+    "version": "2026e",
+    "build": "h5d301ff_0",
+    "channel": "conda-forge"
+  },
+  {
+    "name": "uv",
+    "version": "0.13.11",
+    "build": "he663f3b_0",
+    "channel": "conda-forge"
+  },
+  {
+    "name": "wheel",
+    "version": "0.48.0",
+    "build": "pyhd8ed1ab_0",
+    "channel": "conda-forge"
+  },
+  {
+    "name": "zstd",
+    "version": "1.6.0",
+    "build": "h5c3369b_0",
+    "channel": "conda-forge"
+  }
+]

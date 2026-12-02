@@ -1,7 +1,7 @@
 """Schemas for external system OpenAPI."""
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from .health import HealthItem
 from .messages import SystemMessageOut
@@ -60,12 +60,26 @@ class OpenMessageStatusIn(BaseModel):
 
 
 class OpenProductionReportIn(BaseModel):
-    request_id: str
-    title: str = ""
-    period: str = ""
-    summary: str = ""
+    request_id: str = Field(min_length=1, max_length=255)
+    title: str = Field(default='', max_length=256)
+    period: str = Field(default='', max_length=1024)
+    summary: str = Field(default='', max_length=2000)
     data: dict | list = Field(default_factory=dict)
     context: dict = Field(default_factory=dict)
+    body: str = ''
+    supersedes: str = Field(default='', max_length=255)
+    schema_version: str | None = None
+    system_code: str | None = None
+    environment: str | None = None
+    report_type: str | None = None
+    generated_at: str | None = None
+    window: dict | None = None
+
+    @model_validator(mode='before')
+    @classmethod
+    def adapt_source_envelope(cls, value):
+        from app.core.production_reports import adapt_envelope
+        return adapt_envelope(value)
 
 
 class OpenMessagePageOut(PageOut[SystemMessageOut]):

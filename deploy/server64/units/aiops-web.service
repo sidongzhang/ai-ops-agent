@@ -1,0 +1,20 @@
+[Unit]
+Description=AIOps web
+PartOf=aiops.target
+After=aiops-api.service
+Wants=aiops-api.service
+
+[Service]
+Type=simple
+WorkingDirectory=/data/zhangsidong/ai-ops-agent/repo/backend
+Environment=PATH=/data/zhangsidong/ai-ops-agent/repo/backend/.venv/bin:/data/zhangsidong/ai-ops-agent/runtime/services/bin:/data/zhangsidong/.local/bin:/usr/bin:/bin
+
+ExecStart=/data/zhangsidong/ai-ops-agent/runtime/bin/caddy run --config /data/zhangsidong/ai-ops-agent/config/Caddyfile --adapter caddyfile
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=120
+StandardOutput=append:/data/zhangsidong/ai-ops-agent/logs/web.log
+StandardError=append:/data/zhangsidong/ai-ops-agent/logs/web.log
+
+[Install]
+WantedBy=aiops.target

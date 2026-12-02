@@ -10,7 +10,6 @@ from sqlalchemy import update, delete, case
 from sqlmodel import Session, select
 from app.models.restart_executions import RestartExecution
 from app.models.workflows import ActionWorkflow
-from app.models.auth import User
 from app.models.systems import MonitoredSystem
 from app.services.realtime.websocket import manager
 from app.core.shared_path import ensure_shared_path
@@ -131,7 +130,6 @@ def _descriptor(db,row):
 
 
 async def dispatch(oid):
-    from app.services.systems.restart import has_restart_permission
     from app.services.workflows.conversation import binding
     with Session(engine()) as db:
         row=db.get(RestartExecution,oid)
@@ -140,10 +138,11 @@ async def dispatch(oid):
         if now()>=aware(row.expires_at):
             finish(db,row,'expired','批准后超过2分钟尚未发送，已作废，请重新申请','expired');return
         system,descriptor=_descriptor(db,row)
-        user=db.get(User,workflow.approved_by_user_id) if workflow else None
         try:
-            if not workflow or workflow.status!='approved' or not user or user.org_id!=row.org_id or user.role not in ('owner','operator') or not has_restart_permission(user,system):
-                raise RuntimeError('审批权限已失效')
+            if not workflow or workflow.status!='approved':
+                raise RuntimeError('操作状态已失效')
+            from app.services.workflows.confirmation import validate_dispatch
+            await validate_dispatch(db,workflow,system)
             if row.binding!=binding(descriptor,workflow.proposed_action):raise RuntimeError('目标配置已变化')
             if row.collector_id is None:
                 if row.journal_id!=journal().identity():raise RuntimeError('本机记录身份已变化')
@@ -190,6 +189,10 @@ async def _local_execute(oid,envelope,descriptor):
     try:
         result=await _execute_restart_action({'descriptor':descriptor,'system_id':envelope['system_id']},envelope['action'])
         store.finish(oid,'succeeded',result)
+    except PermissionError as exc:
+        store.finish(oid,'failed',str(exc))
+        with Session(engine()) as db:finish(db,db.get(RestartExecution,oid),'invalidated',str(exc),'invalidated')
+        return
     except BaseException:
         try:store.finish(oid,'unknown','本机执行或结果记录未确认，禁止自动重试')
         except Exception:pass
@@ -288,10 +291,10 @@ async def reconcile():
 
 
 def acknowledge_unknown(db,workflow,current_user,note):
-    from app.services.systems.restart import has_restart_permission
     from app.services.audit import record_audit_event
     system=db.get(MonitoredSystem,workflow.system_id)
-    if current_user.org_id!=workflow.org_id or current_user.role not in ('owner','operator') or not has_restart_permission(current_user,system):
+    from app.services.workflows.confirmation import permits
+    if not permits(system,current_user,workflow.proposed_action):
         raise PermissionError('没有该系统的重启授权')
     row=db.exec(select(RestartExecution).where(RestartExecution.workflow_id==workflow.id)).first()
     if row is None and workflow.status=='unknown':

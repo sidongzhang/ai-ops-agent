@@ -18,6 +18,7 @@ dependencies = [
     "psycopg2-binary>=2.9",
     "pgvector>=0.3",
     "pymysql>=1.1",
+    "sqlglot==29.0.1",
     "celery[redis]>=5.3",
     "redis>=5.0",
     "cryptography>=42.0",
@@ -64,3 +65,4 @@ skip_empty = true
 [tool.ruff.lint.per-file-ignores]
 # pytest fixture 通过参数名注入；与导入名同名是常规写法，F811 在此是误报
 "tests/test_reliable_restart.py" = ["F811", "F401"]
+"tests/test_operation_*.py" = ["F811", "F401"]

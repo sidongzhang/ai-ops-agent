@@ -1,0 +1,59 @@
+http://:18080 {
+	bind 127.0.0.1
+	# 基础安全响应头（所有响应）
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		Permissions-Policy "geolocation=(), microphone=(), camera=()"
+		-Server
+	}
+
+	# 压缩：经过 cloudflared 隧道访问时，前端资源 1.4MB -> ~440KB（省 68%）
+	encode zstd gzip
+
+	handle /internal/* {
+		respond 404
+	}
+
+	# 后端 API
+	@api {
+		path /auth/*
+		path /systems*
+		path /collectors*
+		path /collector*
+		path /workflows*
+		path /messages*
+		path /audit*
+		path /analytics*
+		path /openapi/*
+		path /incidents*
+		path /healthz
+		path /ws*
+		path /feishu*
+	}
+	handle @api {
+		reverse_proxy 127.0.0.1:18000
+	}
+
+	root * /data/zhangsidong/ai-ops-agent/repo/frontend/dist-prod
+
+	# 静态资源：带 hash 的文件可长期缓存
+	handle /assets/* {
+		header Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+
+	handle /favicon.svg {
+		header Cache-Control "public, max-age=86400"
+		file_server
+	}
+
+	# SPA 入口：禁止缓存，避免 HTML 指向已删除的旧 JS
+	handle {
+		header Cache-Control "no-store, no-cache, must-revalidate"
+		header Pragma "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+}

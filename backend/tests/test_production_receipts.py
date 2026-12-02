@@ -5,7 +5,7 @@ from sqlmodel import SQLModel, Session, create_engine, select
 from app.models.messages import SystemMessage
 from app.models.systems import MonitoredSystem
 from app.models.tokens import SystemToken
-from app.models.production_receipts import ProductionReportReceipt
+from app.models.external_reports import ExternalReport as ProductionReportReceipt
 from app.schemas.openapi import OpenProductionReportIn
 from app.services import openapi
 
@@ -32,7 +32,7 @@ def test_same_report_returns_one_message_and_one_enqueue(intake):
     db,system,token,queued=intake
     first=openapi.submit_open_production_report(db,system,token,body(),message_type='daily_report')
     second=openapi.submit_open_production_report(db,system,token,body(),message_type='daily_report')
-    assert first.id==second.id and queued==[first.id]
+    assert first.id==second.id and queued==[]
     receipt=db.exec(select(ProductionReportReceipt)).one()
     assert receipt.message_id==first.id
 
@@ -43,7 +43,7 @@ def test_same_id_changed_data_or_type_is_conflict(intake):
     changed=body();changed.data={'count':4}
     with pytest.raises(HTTPException) as error:
         openapi.submit_open_production_report(db,system,token,changed,message_type='daily_report')
-    assert error.value.status_code==409 and len(queued)==1
+    assert error.value.status_code==409 and len(queued)==0
     with pytest.raises(HTTPException):
         openapi.submit_open_production_report(db,system,token,body(),message_type='weekly_report')
 
@@ -53,7 +53,7 @@ def test_no_requeue_after_enqueue_failure(intake,monkeypatch):
     def failed(_):raise ConnectionError('isolated broker unavailable')
     monkeypatch.setattr(openapi,'enqueue_message_processing',failed)
     first=openapi.submit_open_production_report(db,system,token,body(),message_type='daily_report')
-    assert first.related['processing_status']=='enqueue_failed'
+    assert first.related['processing_status']=='not_required'
     monkeypatch.setattr(openapi,'enqueue_message_processing',queued.append)
     second=openapi.submit_open_production_report(db,system,token,body(),message_type='daily_report')
     assert second.id==first.id and queued==[]
@@ -61,19 +61,18 @@ def test_no_requeue_after_enqueue_failure(intake,monkeypatch):
 
 def test_failure_before_commit_rolls_back_receipt_and_message(intake,monkeypatch):
     db,system,token,queued=intake
-    from app.services import production_receipts
-    real=production_receipts.bind
+    real=db.commit
     def broken(*args):
-        real(*args);raise RuntimeError('simulated crash before commit')
-    monkeypatch.setattr(production_receipts,'bind',broken)
+        raise RuntimeError('simulated crash before commit')
+    monkeypatch.setattr(db,'commit',broken)
     with pytest.raises(RuntimeError):
         openapi.submit_open_production_report(db,system,token,body(),message_type='daily_report')
     db.rollback()
     assert not db.exec(select(ProductionReportReceipt)).all()
     assert not db.exec(select(SystemMessage)).all() and queued==[]
-    monkeypatch.setattr(production_receipts,'bind',real)
+    monkeypatch.setattr(db,'commit',real)
     openapi.submit_open_production_report(db,system,token,body(),message_type='daily_report')
-    assert len(queued)==1
+    assert len(queued)==0
 
 
 def test_deleted_message_does_not_generate_another_report(intake):
@@ -83,15 +82,16 @@ def test_deleted_message_does_not_generate_another_report(intake):
     receipt.message_id=None;db.add(receipt);db.delete(original);db.commit()
     with pytest.raises(HTTPException):
         openapi.submit_open_production_report(db,system,token,body(),message_type='daily_report')
-    assert len(queued)==1
+    assert len(queued)==0
 
 
 def test_scope_separates_identical_external_ids(intake):
     db,system,token,queued=intake
     one=openapi.submit_open_production_report(db,system,token,body(),message_type='daily_report')
     other=MonitoredSystem(org_id=2,key='another',name='another');db.add(other);db.commit()
-    two=openapi.submit_open_production_report(db,other,token,body(),message_type='daily_report')
-    assert one.id!=two.id and len(queued)==2
+    other_token=SystemToken(org_id=2,system_id=other.id,name='other',token_hash='other');db.add(other_token);db.commit()
+    two=openapi.submit_open_production_report(db,other,other_token,body(),message_type='daily_report')
+    assert one.id!=two.id and len(queued)==0
 
 
 def test_real_report_http_routes_return_original_message_and_conflict(intake):
@@ -111,11 +111,11 @@ def test_real_report_http_routes_return_original_message_and_conflict(intake):
     assert first.status_code==201,first.text
     duplicate=client.post('/openapi/v1/production/daily',json=data)
     assert duplicate.status_code==201 and duplicate.json()['id']==first.json()['id']
-    assert len(queued)==1
+    assert len(queued)==0
     data['data']={'count':999}
     assert client.post('/openapi/v1/production/daily',json=data).status_code==409
     assert client.get('/openapi/v1/messages/not-a-real-request').status_code==404
     data['request_id']='separate-weekly-id'
     weekly=client.post('/openapi/v1/production/weekly',json=data)
     assert weekly.status_code==201 and weekly.json()['message_type']=='weekly_report'
-    assert len(queued)==2
+    assert len(queued)==0

@@ -1,0 +1,73 @@
+{
+  "schema": 1,
+  "target": "windows-x64-cpython312",
+  "windows_machine_acceptance": "pending",
+  "wheels": [
+    {
+      "name": "certifi",
+      "version": "2026.6.17",
+      "filename": "certifi-2026.6.17-py3-none-any.whl",
+      "sha256": "2227dcbaafe0d2f59279d1762ddddc37783ed4354594f194ffc31d20f41fc3db"
+    },
+    {
+      "name": "charset-normalizer",
+      "version": "3.4.7",
+      "filename": "charset_normalizer-3.4.7-cp312-cp312-win_amd64.whl",
+      "sha256": "5ed6ab538499c8644b8a3e18debabcd7ce684f3fa91cf867521a7a0279cab2d6"
+    },
+    {
+      "name": "greenlet",
+      "version": "3.5.6",
+      "filename": "greenlet-3.5.6-cp312-cp312-win_amd64.whl",
+      "sha256": "7ac4abb3877c43af320392c664774eef6fa2cc063c79a55fc02d844a3cbe7395"
+    },
+    {
+      "name": "idna",
+      "version": "3.18",
+      "filename": "idna-3.18-py3-none-any.whl",
+      "sha256": "7f952cbe720b688055e3f87de14f5c3e5fdaa8bc3928985c4077ca689de849a2"
+    },
+    {
+      "name": "psycopg2-binary",
+      "version": "2.9.12",
+      "filename": "psycopg2_binary-2.9.12-cp312-cp312-win_amd64.whl",
+      "sha256": "398fcd4db988c7d7d3713e2b8e18939776fd3fb447052daae4f24fa39daede4c"
+    },
+    {
+      "name": "pymysql",
+      "version": "1.2.0",
+      "filename": "pymysql-1.2.0-py3-none-any.whl",
+      "sha256": "62169ce6d5510f08e140c5e7990ee884a9764024e4a9a27b2cc11f1099322ae0"
+    },
+    {
+      "name": "requests",
+      "version": "2.34.2",
+      "filename": "requests-2.34.2-py3-none-any.whl",
+      "sha256": "2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0"
+    },
+    {
+      "name": "sqlalchemy",
+      "version": "2.0.51",
+      "filename": "sqlalchemy-2.0.51-cp312-cp312-win_amd64.whl",
+      "sha256": "2cf39aabdf48e87c1c2c2ed6d20d33ffa0733b3071ce9c5f66357947dd009080"
+    },
+    {
+      "name": "typing-extensions",
+      "version": "4.15.0",
+      "filename": "typing_extensions-4.15.0-py3-none-any.whl",
+      "sha256": "f0fa19c6845758ab08074a0cfa8b7aecb71c999ca73d62883bc25cc018c4e548"
+    },
+    {
+      "name": "urllib3",
+      "version": "2.7.0",
+      "filename": "urllib3-2.7.0-py3-none-any.whl",
+      "sha256": "9fb4c81ebbb1ce9531cce37674bbc6f1360472bc18ca9a553ede278ef7276897"
+    },
+    {
+      "name": "websockets",
+      "version": "15.0.1",
+      "filename": "websockets-15.0.1-cp312-cp312-win_amd64.whl",
+      "sha256": "fcd5cf9e305d7b8338754470cf69cf81f420459dbae8a3b40cee57417f4614a7"
+    }
+  ]
+}

@@ -3,7 +3,7 @@
 从 systems/service.py 拆出——这三类配置都是「读写 system.infra/notify/restart_policy」，
 与系统/服务的增删改无关。
 """
-from sqlmodel import Session, select
+from sqlmodel import Session
 
 from app.core.security import (
     decrypt_sensitive_fields,
@@ -105,26 +105,4 @@ def update_restart_policy(
     if not can_manage_restart_policy(current_user, system):
         raise PermissionError("只有组织 owner 可以管理重启权限")
 
-    allowed_ids = sorted({int(user_id) for user_id in body.authorized_user_ids if user_id > 0})
-    if current_user.id not in allowed_ids:
-        allowed_ids.insert(0, current_user.id)
-
-    org_user_ids = {
-        user_id
-        for user_id in session.exec(select(User.id).where(User.org_id == org_id)).all()
-    }
-    invalid_ids = [user_id for user_id in allowed_ids if user_id not in org_user_ids]
-    if invalid_ids:
-        raise ValueError(f"用户 {invalid_ids} 不属于当前组织")
-
-    system.restart_policy = {"authorized_user_ids": allowed_ids}
-    session.add(system)
-    session.commit()
-    session.refresh(system)
-
-    policy = normalize_restart_policy(system)
-    return RestartPolicyOut(
-        authorized_user_ids=policy["authorized_user_ids"],
-        has_permission=True,
-        can_manage=True,
-    )
+    raise PermissionError("请使用运维操作授权配置，旧重启名单入口已停用")

@@ -15,7 +15,7 @@ from app.models.systems import MonitoredSystem,Service
 from app.models.collectors import Collector
 from app.services.workflows import reliable
 from app.schemas.workflows import WorkflowDecision
-from app.services.workflows.service import decide_workflow
+from tests.operation_helpers import decide_workflow
 from app.core.shared_path import ensure_shared_path
 ensure_shared_path()
 from restart_journal import RestartJournal
@@ -99,6 +99,8 @@ def queued(db):
         system=s.get(MonitoredSystem,1)
         from app.services.descriptors.builder import system_to_descriptor
         descriptor=system_to_descriptor(system,s.exec(select(Service)).all())
+        from app.services.workflows.confirmation import confirm
+        asyncio.run(confirm(s,wf,system,s.get(User,1)))
         wf.status='approved';wf.approved_by_user_id=1;s.add(wf)
         oid=reliable.prepare(s,wf,descriptor);s.commit()
         return oid,wid

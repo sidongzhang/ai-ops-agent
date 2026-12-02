@@ -1,4 +1,8 @@
 from . import (
+    business_mysql,
+    external_reports,
+    prometheus_access,
+    operation_confirmations,
     analytics,
     audit,
     auth,
@@ -13,6 +17,7 @@ from . import (
     improvements,
     incidents,
     internal_agent_tools,
+    internal_collector,
     knowledge_base,
     messages,
     metrics,
@@ -26,6 +31,10 @@ from . import (
 )
 
 ROUTERS = (
+    business_mysql.router,
+    external_reports.router,
+    prometheus_access.router,
+    operation_confirmations.router,
     analytics.router,
     audit.router,
     auth.router,
@@ -41,6 +50,7 @@ ROUTERS = (
     collector_exec.router,
     incidents.router,
     internal_agent_tools.router,
+    internal_collector.router,
     messages.router,
     metrics.router,
     ops_metrics.router,

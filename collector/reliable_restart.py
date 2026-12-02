@@ -1,4 +1,4 @@
-"""Restart protocol v1; socket reconnect never replays execution."""
+"""Restart protocol v2; socket reconnect never replays execution."""
 import asyncio
 import json
 import logging
@@ -19,8 +19,8 @@ class RestartProtocol:
             log.warning('重启记录存储不可用，仅保留只读能力')
 
     def hello(self):
-        try:return {'kind':'restart_hello','version':1,'journal_id':self.journal.identity()}
-        except Exception:return {'kind':'restart_hello','version':1,'journal_id':''}
+        try:return {'kind':'restart_hello','version':2,'journal_id':self.journal.identity()}
+        except Exception:return {'kind':'restart_hello','version':2,'journal_id':''}
 
     async def handle(self, data, ws, descriptor, execute):
         cmd=data.get('cmd')
@@ -55,7 +55,7 @@ class RestartProtocol:
                         return execute(action['type'],{**action.get('args',{}),'service':action['service']},descriptor(),authorized_restart=True)
                     outcome=await asyncio.to_thread(invoke)
                     # A negative command result can still have side effects.
-                    phase='succeeded' if outcome.get('ok') else 'unknown'
+                    phase='succeeded' if outcome.get('ok') else 'failed' if outcome.get('denied') else 'unknown'
                     self.journal.finish(oid,phase,json.dumps(outcome.get('result',''),ensure_ascii=False))
                 except Exception:
                     try:self.journal.finish(oid,'unknown','执行或结果持久化异常，禁止自动重试')

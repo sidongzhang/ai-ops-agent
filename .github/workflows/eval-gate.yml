@@ -30,6 +30,9 @@ jobs:
       - name: Sync dependencies (backend/.venv, incl. dev)
         run: uv sync --directory backend --frozen
 
+      - name: Prepare hash-locked Windows collector wheels (build time only)
+        run: uv tool run --from pip python scripts/prepare-collector-offline.py
+
       # 后端单测/集成测试使用隔离依赖，
       # 因此 CI 里可直接跑（conftest 会把仓库根加入 sys.path，collector 等包可导入）。
       - name: Backend tests

@@ -37,23 +37,9 @@ class _FakeManager:
 
 class RemoteCommandSyncTests(unittest.TestCase):
     def test_readonly_executor_uses_sync_send(self) -> None:
-        fake = _FakeManager()
-        original_selector = data_analysis.select_online_collector
-        original_manager = data_analysis.manager
-        data_analysis.select_online_collector = lambda session, system_id: _FakeCollector()
-        data_analysis.manager = fake
-        try:
-            executor = data_analysis._remote_query_executor(
-                None, SimpleNamespace(id=1, local=False)
-            )
-            self.assertIsNotNone(executor)
-            rows = executor("SELECT 1", {}, 60)
-        finally:
-            data_analysis.select_online_collector = original_selector
-            data_analysis.manager = original_manager
-
-        self.assertEqual(rows, [{"n": 1}])
-        self.assertEqual(fake.sync_calls, [(8, "run_readonly_query")])
+        with self.assertRaises(PermissionError):
+            data_analysis._remote_query_executor(None, SimpleNamespace(id=1, local=False))
+        self.assertIsNone(data_analysis._remote_query_executor(None, SimpleNamespace(id=1, local=True)))
 
     def test_metrics_reader_uses_sync_send(self) -> None:
         fake = _FakeManager()
@@ -62,7 +48,7 @@ class RemoteCommandSyncTests(unittest.TestCase):
         metrics_mod.select_online_collector = lambda session, system_id: _FakeCollector()
         metrics_mod.manager = fake
         try:
-            descriptor = {"services": [{"connector": "prometheus", "name": "Prom"}]}
+            descriptor = {"services": [{"connector": "prometheus", "name": "Prom", "url": "http://prom:9090"}]}
             remote_query, _remote_range, _redis, _health = metrics_mod._remote_metric_readers(
                 None, SimpleNamespace(id=1, local=False), descriptor
             )

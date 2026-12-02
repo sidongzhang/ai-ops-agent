@@ -2,7 +2,6 @@
 import logging
 import socket
 import time
-from urllib.parse import urlparse
 
 import httpx
 from pydantic import BaseModel
@@ -10,6 +9,7 @@ from sqlmodel import Session
 
 from app.repositories.systems import list_enabled_services_for_system
 from app.services.descriptors.builder import system_to_descriptor
+from app.services.descriptors.prometheus import find_prometheus_service, find_prometheus_url
 from app.services.systems.service import require_system
 from app.services.collectors.exec import select_online_collector
 from app.services.realtime.websocket import manager
@@ -81,13 +81,16 @@ def get_metrics(session: Session, system_id: int, org_id: int) -> SystemMetrics:
     system = require_system(session, system_id, org_id)
     services = list_enabled_services_for_system(session, system_id)
     descriptor = system_to_descriptor(system, services)
-    prom_base = find_prometheus_url(descriptor)
+    try:
+        prom_base = find_prometheus_url(descriptor)
+    except ValueError:
+        prom_base = ''  # The bound reader reports ambiguity; never guess a URL.
     remote_query, remote_range_query, remote_redis, remote_health = _remote_metric_readers(session, system, descriptor)
     return SystemMetrics(
         prometheus=collect_prometheus_metrics(prom_base, remote_query),
         redis=collect_redis_metrics(descriptor, remote_redis),
         kafka=collect_kafka_metrics(descriptor, prom_base, remote_query),
-        mysql=collect_mysql_metrics(descriptor, prom_base, remote_query),
+        mysql=collect_mysql_metrics(descriptor, prom_base, remote_query, remote_health),
         http_services=collect_http_services(descriptor, remote_health),
     )
 
@@ -96,32 +99,38 @@ def _remote_metric_readers(session: Session, system, descriptor: dict):
     if system.local:
         return None, None, None, None
     collector = select_online_collector(session, system.id)
-    if not collector or not manager.is_connected(collector.id):
-        return None, None, None, None
-    prom_service = next(
-        (svc for svc in descriptor.get("services", []) if svc.get("connector") == "prometheus"),
-        None,
-    )
+    bound_id = (descriptor.get('infra', {}).get('prometheus_binding') or {}).get('collector_id')
+    if bound_id:
+        from app.models.collectors import Collector
+        collector = session.get(Collector, bound_id)
+        if collector and (collector.system_id != system.id or collector.org_id != system.org_id):
+            collector = None
+    try:
+        prom_service = find_prometheus_service(descriptor)
+        config_error = ''
+    except ValueError as exc:
+        prom_service = None
+        config_error = str(exc)
 
     def send(command: str, args: dict):
-        try:
-            # 同步（线程池）上下文 -> 必须用 send_command_sync 回到主事件循环等回包，
-            # 用 asyncio.run 会新建临时循环导致回包唤不醒、必然超时。
-            result = manager.send_command_sync(collector.id, command, args)
-        except Exception as exc:  # noqa: BLE001
-            log.debug("[metrics] remote collector command failed: %s", exc)
-            return None
-        return result.get("result") if result.get("ok") else None
+        if not collector or not manager.is_connected(collector.id):
+            raise RuntimeError('远程采集器离线，不会回退到平台本机')
+        # Never return a missing reader for a remote system: None means a
+        # platform-local request to the lower-level collection helpers.
+        result = manager.send_command_sync(collector.id, command, args)
+        if not result.get('ok'):
+            raise RuntimeError(f"远程指标查询失败：{result.get('result', '未知错误')}")
+        return result.get('result')
 
     def query(promql: str):
         if not prom_service:
-            return []
+            raise RuntimeError(config_error or '未登记可查询的远程 Prometheus 服务')
         result = send("query_prometheus", {"service": prom_service.get("name", ""), "query": promql})
         return result if isinstance(result, list) else []
 
     def query_range(promql: str, start: float, end: float, step: str = "5m"):
         if not prom_service:
-            return []
+            raise RuntimeError(config_error or '未登记可查询的远程 Prometheus 服务')
         result = send(
             "query_prometheus_range",
             {
@@ -139,24 +148,13 @@ def _remote_metric_readers(session: Session, system, descriptor: dict):
         return result if isinstance(result, str) else ""
 
     def health_reader(service_name: str):
-        result = send("health_check", {"service": service_name})
+        try:
+            result = send("health_check", {"service": service_name})
+        except Exception:
+            return None
         return result[0] if isinstance(result, list) and result else None
 
-    prom_query_fn = query if prom_service else None
-    prom_range_fn = query_range if prom_service else None
-    return prom_query_fn, prom_range_fn, redis_reader, health_reader
-
-
-def find_prometheus_url(descriptor: dict) -> str:
-    for svc in descriptor.get("services", []):
-        config = svc.get("config", {})
-        url = svc.get("url") or config.get("url") or svc.get("health_url") or config.get("health_url", "")
-        if svc.get("connector") == "prometheus" and url:
-            return url.rstrip("/")
-        if url and ("9090" in url or "prometheus" in url.lower()):
-            parsed = urlparse(url)
-            return f"{parsed.scheme}://{parsed.netloc}"
-    return descriptor.get("infra", {}).get("prometheus_url", "").rstrip("/")
+    return query, query_range, redis_reader, health_reader
 
 
 def prom_query(base_url: str, promql: str, query_fn=None) -> list[dict]:
@@ -219,6 +217,9 @@ def collect_prometheus_metrics(base_url: str, query_fn=None) -> PrometheusMetric
     if not base_url and not query_fn:
         return PrometheusMetrics()
     try:
+        up_results = prom_query(base_url, "up", query_fn)
+        if not up_results:
+            return PrometheusMetrics()
         metrics = PrometheusMetrics(available=True)
         total = prom_scalar(base_url, "node_memory_MemTotal_bytes", query_fn=query_fn)
         available = prom_scalar(base_url, "node_memory_MemAvailable_bytes", query_fn=query_fn)
@@ -230,7 +231,6 @@ def collect_prometheus_metrics(base_url: str, query_fn=None) -> PrometheusMetric
             prom_scalar(base_url, 'avg(rate(node_cpu_seconds_total{mode!="idle",mode!="iowait"}[2m])) * 100', query_fn=query_fn),
             1,
         )
-        up_results = prom_query(base_url, "up", query_fn)
         metrics.targets_total = len(up_results)
         metrics.targets_up = sum(1 for result in up_results if result["value"][1] == "1")
         return metrics
@@ -269,6 +269,8 @@ def _parse_redis_info(raw: str) -> dict[str, str]:
 
 
 def collect_redis_metrics(descriptor: dict, reader=None) -> RedisMetrics:
+    if descriptor.get('local') is False and reader is None:
+        return RedisMetrics()
     host, port = "", 6379
     for svc in descriptor.get("services", []):
         cfg = svc.get("config", {})
@@ -280,6 +282,8 @@ def collect_redis_metrics(descriptor: dict, reader=None) -> RedisMetrics:
         return RedisMetrics()
     try:
         info = redis_info(host, port, reader=reader)
+        if not info:
+            return RedisMetrics()
         metrics = RedisMetrics(available=True)
         metrics.used_memory_human = info.get("used_memory_human", "-")
         metrics.used_memory_rss_human = info.get("used_memory_rss_human", "-")
@@ -319,11 +323,14 @@ def collect_kafka_metrics(descriptor: dict, prom_base: str, query_fn=None) -> Ka
             break
 
     reachable = False
-    try:
-        with socket.create_connection((kafka_host, kafka_port), timeout=3):
-            reachable = True
-    except Exception:
-        pass
+    if descriptor.get('local') is not False and not query_fn:
+        try:
+            with socket.create_connection((kafka_host, kafka_port), timeout=3):
+                reachable = True
+        except Exception:
+            pass
+    if descriptor.get('local') is False and not query_fn:
+        return KafkaMetrics()
 
     if not reachable and not query_fn:
         return KafkaMetrics(available=False)
@@ -331,11 +338,16 @@ def collect_kafka_metrics(descriptor: dict, prom_base: str, query_fn=None) -> Ka
         return KafkaMetrics(available=reachable)
 
     try:
+        brokers = prom_query(prom_base, "kafka_brokers", query_fn)
+        topics = prom_query(prom_base, "count by (topic)(kafka_topic_partitions)", query_fn)
+        lag_results = prom_query(prom_base, "kafka_consumergroup_lag", query_fn)
+        if not (brokers or topics or lag_results):
+            return KafkaMetrics(available=reachable)
         metrics = KafkaMetrics(available=True)
-        metrics.brokers = int(prom_scalar(prom_base, "kafka_brokers", query_fn=query_fn))
-        metrics.topics = len(prom_query(prom_base, "count by (topic)(kafka_topic_partitions)", query_fn))
+        metrics.brokers = int(float(brokers[0]['value'][1])) if brokers else 0
+        metrics.topics = len(topics)
         groups: dict[tuple[str, str], int] = {}
-        for result in prom_query(prom_base, "kafka_consumergroup_lag", query_fn):
+        for result in lag_results:
             group = result["metric"].get("consumergroup", "")
             topic = result["metric"].get("topic", "")
             lag = int(float(result["value"][1]))
@@ -351,36 +363,46 @@ def collect_kafka_metrics(descriptor: dict, prom_base: str, query_fn=None) -> Ka
         return KafkaMetrics(available=reachable)
 
 
-def collect_mysql_metrics(descriptor: dict, prom_base: str, query_fn=None) -> MysqlMetrics:
+def collect_mysql_metrics(descriptor: dict, prom_base: str, query_fn=None, health_fn=None) -> MysqlMetrics:
     mysql_host, mysql_port = "", 3306
+    mysql_name = ''
     for svc in descriptor.get("services", []):
         cfg = svc.get("config", {})
         if "mysql" in svc.get("name", "").lower() or int(cfg.get("port", 0)) == 3306:
             mysql_host = cfg.get("host", "127.0.0.1")
             mysql_port = int(cfg.get("port", 3306))
+            mysql_name = svc.get('name', '')
             break
     if not mysql_host:
         return MysqlMetrics()
 
     reachable = False
-    try:
-        with socket.create_connection((mysql_host, mysql_port), timeout=3):
-            reachable = True
-    except Exception:
-        pass
+    if health_fn:
+        reachable = bool((health_fn(mysql_name) or {}).get('ok'))
+    if descriptor.get('local') is not False and not query_fn:
+        try:
+            with socket.create_connection((mysql_host, mysql_port), timeout=3):
+                reachable = True
+        except Exception:
+            pass
+    if descriptor.get('local') is False and not query_fn:
+        return MysqlMetrics()
 
-    metrics = MysqlMetrics(available=reachable or bool(query_fn), reachable=reachable or bool(query_fn))
+    metrics = MysqlMetrics(available=reachable, reachable=reachable)
     if not reachable and not query_fn:
         return metrics
     if not prom_base and not query_fn:
         return metrics
 
     try:
-        connections = prom_scalar(prom_base, "mysql_global_status_threads_connected", query_fn=query_fn)
-        qps = prom_scalar(prom_base, "rate(mysql_global_status_queries[1m])", query_fn=query_fn)
-        uptime = prom_scalar(prom_base, "mysql_global_status_uptime", query_fn=query_fn)
-        threads = prom_scalar(prom_base, "mysql_global_status_threads_running", query_fn=query_fn)
-        if connections or qps or uptime:
+        samples = [prom_query(prom_base, query, query_fn) for query in (
+            'mysql_global_status_threads_connected', 'rate(mysql_global_status_queries[1m])',
+            'mysql_global_status_uptime', 'mysql_global_status_threads_running',
+        )]
+        if any(samples):
+            connections, qps, uptime, threads = [float(rows[0]['value'][1]) if rows else 0 for rows in samples]
+            metrics.available = True
+            # Metrics prove the exporter returned data, not a fresh DB connection.
             metrics.connections = int(connections)
             metrics.qps = round(qps, 1)
             metrics.uptime_hours = int(uptime // 3600)
@@ -398,6 +420,9 @@ def collect_http_services(descriptor: dict, health_fn=None) -> list[HttpServiceS
             continue
         url = svc.get("health_url") or svc.get("config", {}).get("health_url", "")
         if not url or any(f":{port}" in url for port in skip_ports):
+            continue
+        if descriptor.get('local') is False and health_fn is None:
+            results.append(HttpServiceStatus(name=svc.get('name', url), ok=False))
             continue
         if health_fn:
             result = health_fn(svc.get("name", "")) or {}
@@ -479,7 +504,10 @@ def get_metrics_history(
     system = require_system(session, system_id, org_id)
     services = list_enabled_services_for_system(session, system_id)
     descriptor = system_to_descriptor(system, services)
-    prom_base = find_prometheus_url(descriptor)
+    try:
+        prom_base = find_prometheus_url(descriptor)
+    except ValueError:
+        prom_base = ''
     remote_query, remote_range_query, _, _ = _remote_metric_readers(session, system, descriptor)
     if not prom_base and not remote_query and not remote_range_query:
         return MetricsHistoryOut(range=range_key)
@@ -492,15 +520,14 @@ def get_metrics_history(
     history_queries = _history_queries_for_descriptor(descriptor)
 
     for key, label, unit, promql in history_queries:
-        results = prom_query_range(
-            prom_base,
-            promql,
-            start,
-            end,
-            step,
-            query_fn=remote_query,
-            range_query_fn=remote_range_query,
-        )
+        try:
+            results = prom_query_range(
+                prom_base, promql, start, end, step,
+                query_fn=remote_query, range_query_fn=remote_range_query,
+            )
+        except Exception as exc:
+            log.debug('[metrics] history query unavailable: %s', exc)
+            results = []
         points: list[MetricHistoryPoint] = []
         if results:
             values = results[0].get("values") or []

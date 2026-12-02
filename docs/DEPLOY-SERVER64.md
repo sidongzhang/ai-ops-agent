@@ -1,0 +1,57 @@
+# 64 服务器维护
+
+正式开发目录：`/data/zhangsidong/ai-ops-agent/repo`。后续在 64 上修改、验证、提交并推送 GitHub；Mac 的旧目录作为迁移回退副本，不再作为发布源。
+
+所有内容位于 `/data/zhangsidong/ai-ops-agent/`：
+
+| 目录 | 内容 |
+| --- | --- |
+| repo | 前后端、采集器和离线包工具的 Git 源码 |
+| config | 私有环境变量、口令、隧道凭据、网关和服务配置，不提交 Git |
+| data | PostgreSQL、Redis、知识库、附件、嵌入模型和静态发布版本 |
+| runtime | Python、PostgreSQL + pgvector、Redis、uv、Caddy、cloudflared、Ollama |
+| logs | 平台各进程日志 |
+| backups | 迁移快照及数据库备份，不提交 Git |
+| run | 本地 socket 等运行文件 |
+
+systemd 用户服务的实际单元在 `config/units/`，注册链接位于 `~/.config/systemd/user/`。已启用用户 linger，可在退出 SSH 或服务器重启后运行。
+
+## 常用命令
+
+```bash
+cd /data/zhangsidong/ai-ops-agent/repo
+python3 scripts/server64.py status
+python3 scripts/server64.py backup
+python3 scripts/server64.py deploy
+python3 scripts/server64.py stop
+python3 scripts/server64.py start
+```
+
+部署先备份数据库，按锁文件安装依赖、检查并构建前端，保留前一代静态资源，切换发布版本；停止 worker/beat 后重启 API，API 通过健康检查后恢复任务。不会自动拉取代码或覆盖未提交修改。数据库版本变化时，仅回滚代码不等于回滚数据库；先备份当前数据库，再按迁移版本恢复。
+
+验证完成后提交并推送当前功能分支，不直接覆盖 master：
+
+```bash
+git status
+git add <本次修改文件>
+git commit -m "说明实际修改"
+git push origin HEAD
+```
+
+## 部署边界
+
+仅运行 AIOps，不启动 ALGP、SVOM、HXMT 被监控业务。PostgreSQL 15432、Redis 16379、API 18000、Web 18080、嵌入服务 11464 仅监听回环。公网通过独立 aiops-server64 隧道接入，保留原域名，避免影响同一旧隧道承载的其他业务。
+
+API 运行单进程，以兼容当前采集器 WebSocket 桥；普通任务和诊断任务分别由独立 Celery worker 消费。用户、系统、采集器身份和凭据加密密钥从原库迁移。原来的本地测试系统自动巡检暂停，必须确认目标地址后再启用，防止把旧 localhost 当成 64 的服务。
+
+代码沙箱保留容器模式的限制，当前用户无 Docker 权限时该工具明确失败，不会降级为读取平台配置的本机执行。其他功能不依赖该沙箱。Prometheus 接入仍按当前已实现的通道运行；数据库直连能力已迁移，仍需从 64 实际验证远端网络和 TLS。
+
+## 私有配置与恢复
+
+环境变量在 `config/app.env`，`repo/.env` 为其链接。不要将配置、数据库备份、GitHub 部署私钥或隧道凭据推送到 GitHub。`config/source.env` 和 `backups/migration-20261202/controlplane.dump` 保留迁移前配置与数据。GitHub 采用仅本仓库的独立部署密钥，不复制 Mac 的私人密钥。
+
+依赖版本以 `runtime/services/conda-meta/` 和项目 Python/npm 锁文件为准。基础环境由 conda-forge 的 Python 3.12、PostgreSQL 16、pgvector、redis-server、uv 构建，无需管理员权限。修改服务配置后运行 `systemctl --user daemon-reload`；查看 `logs/` 和 `journalctl --user -u aiops-api` 排错。
+
+公网隧道的启动预检误判连通性；实际 IPv6 HTTP/2 四路连接验证成功，因此配置跳过预检。运行时仍以连接日志及公网健康检查判断可用性。模型 API 和 GitHub 沿用当前服务器 127.0.0.1:17894 代理，该代理的持续可用性是外部依赖，不等于平台已经获得独立外网出口。
+
+非敏感服务配置快照在 deploy/server64；真实配置仍在专属目录 config。修改后同步这两处并提交配置快照，切勿提交 app.env。

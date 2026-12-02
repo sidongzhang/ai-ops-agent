@@ -21,7 +21,7 @@
   python collector/run.py --once     # 跑一轮即退出（便于测试/cron，跳过 WS）
   COLLECTOR_WS=false python collector/run.py  # 禁用下行通道
 """
-__version__ = "0.3.0"
+__version__ = "0.3.6"
 import logging
 import os
 import sys
@@ -38,10 +38,26 @@ from connectors import get_connector  # noqa: E402
 
 PLATFORM_URL = os.getenv("PLATFORM_URL", "http://localhost:8000").rstrip("/")
 COLLECTOR_KEY = os.getenv("COLLECTOR_KEY", "")
+if not COLLECTOR_KEY and os.getenv('COLLECTOR_KEY_FILE'):
+    from pathlib import Path
+    COLLECTOR_KEY = Path(os.environ['COLLECTOR_KEY_FILE']).read_text(encoding='utf-8').strip()
 INTERVAL = int(os.getenv("COLLECTOR_INTERVAL", "30"))
 ENABLE_WS = os.getenv("COLLECTOR_WS", "true").lower() not in ("false", "0", "no")
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [collector] %(message)s")
+
+
+class _CredentialRedaction(logging.Filter):
+    def filter(self, record):
+        from urllib.parse import quote
+        if COLLECTOR_KEY:
+            record.msg = record.getMessage().replace(COLLECTOR_KEY, '[REDACTED]').replace(quote(COLLECTOR_KEY, safe=''), '[REDACTED]')
+            record.args = ()
+        return True
+
+
+for _handler in logging.getLogger().handlers:
+    _handler.addFilter(_CredentialRedaction())
 log = logging.getLogger(__name__)
 
 # 缓存最近一次从平台拉到的描述符，供 WebSocket 下行命令使用
