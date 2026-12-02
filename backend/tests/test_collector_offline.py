@@ -122,6 +122,9 @@ def test_install_and_check_contract_without_windows_execution(launcher, monkeypa
     """Subprocess simulation verifies orchestration only, not actual Windows installation."""
     monkeypatch.setattr(launcher.platform, 'system', lambda: 'Windows')
     monkeypatch.setattr(launcher.platform, 'machine', lambda: 'AMD64')
+    runtime = SimpleNamespace(**vars(sys))
+    runtime.version_info = (3, 12, 0)
+    monkeypatch.setattr(launcher, 'sys', runtime)
     monkeypatch.setattr(launcher, 'verify_offline_assets', lambda *a: ({}, []))
     released = []
     monkeypatch.setattr(launcher, 'acquire_run_lock', lambda: SimpleNamespace(close=lambda: released.append(True)))
