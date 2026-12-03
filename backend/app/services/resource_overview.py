@@ -41,19 +41,21 @@ def stamp():
 
 def context(db, system_id, org_id):
     system = require_system(db, system_id, org_id)
-    if system.local:
+    from app.services import prometheus_connection as direct
+    platform = direct.is_platform(system)
+    if system.local and not platform:
         raise ValueError('本资源适配面向外部采集器，本机监控保持原流程')
     services = list_enabled_services_for_system(db, system_id)
-    desc = system_to_descriptor(system, services)
+    desc = direct.descriptor_for(system, services) if platform else system_to_descriptor(system, services)
     targets = metric_scope(desc)
     scope = desc['infra']['prometheus_scope']
-    collector = db.get(Collector, scope['collector_id'])
-    if not collector or collector.org_id != org_id or collector.system_id != system_id:
+    collector = db.get(Collector, scope['collector_id']) if scope.get('collector_id') else None
+    if not platform and (not collector or collector.org_id != org_id or collector.system_id != system_id):
         raise ValueError('原采集器身份失效，不切换到其他机器')
     source = digest([org_id, system_id, scope, endpoint_identity(desc)])
     rows = [{'id': s.id, 'name': s.name, 'identity': digest([s.name, s.connector, s.config])} for s in services]
     mappings = decrypt_sensitive_fields(system.infra or {}).get('resource_mappings') or {}
-    return {'system_id': system_id, 'org_id': org_id, 'collector_id': collector.id, 'targets': targets,
+    return {'system_id': system_id, 'org_id': org_id, 'collector_id': collector.id if collector else None, 'mode': 'platform' if platform else 'collector', 'targets': targets,
         'source_identity': source, 'services': rows, 'mappings': mappings,
         'fingerprint': digest([source, VERSION, rows, mappings])}
 

@@ -49,6 +49,7 @@ def service_to_descriptor(service: Service) -> ServiceDescriptor:
 
 def system_to_descriptor(system: MonitoredSystem, services: list[Service]) -> SystemDescriptor:
     infra = decrypt_sensitive_fields(system.infra or {})
+    infra.pop('prometheus_connection', None)  # Platform API credentials never enter descriptors.
     infra.pop('database_connection', None)  # Platform-only credentials never go to collectors or model context.
     if not system.local:
         infra = {key: value for key, value in infra.items() if key not in {'readonly_database', 'data_analysis'}}

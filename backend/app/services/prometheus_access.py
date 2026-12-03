@@ -14,10 +14,14 @@ from connectors.prometheus import find_prometheus_service, endpoint_identity, bo
 
 def setup(session, system_id, org_id):
     system = require_system(session, system_id, org_id)
-    descriptor = system_to_descriptor(system, list_enabled_services_for_system(session, system_id))
+    from app.services import prometheus_connection as direct
+    services = list_enabled_services_for_system(session, system_id)
+    descriptor = direct.descriptor_for(system, services) if direct.is_platform(system) else system_to_descriptor(system, services)
     service = find_prometheus_service(descriptor)
     if not service:
         raise ValueError('未登记唯一的Prometheus服务')
+    if direct.is_platform(system):
+        return system, descriptor, service, direct.command_for(session, system, descriptor)
     from app.services.diagnostics.tool_providers import _remote_command
     command = _remote_command(session, system)
     if command is None:

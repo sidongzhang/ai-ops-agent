@@ -114,6 +114,11 @@ def bind_service(system_id: int, name: str, body: ServiceMetricBindingIn, sessio
 
 @router.post('/{system_id}/prometheus-access/catalog/discover')
 def catalog_discover(system_id: int, session: Session = Depends(get_session), user=Depends(require_operator)):
+    from app.services.prometheus_connection import is_platform
+    from app.services.systems.access import require_system
+    system = catalog_call(require_system, session, system_id, user.org_id)
+    if is_platform(system) and user.role != 'owner':
+        raise HTTPException(403, '只有本组织管理员可以重新发现直连监控目标')
     return catalog_call(catalog.discover, session, system_id, user.org_id, str(user.id))
 
 

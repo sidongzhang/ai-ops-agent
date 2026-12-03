@@ -58,3 +58,6 @@ build_deck_rgp.py
 
 # Runtime directory may be a deployment symlink
 .dev-stack
+
+# Published frontend may be an atomic release symlink
+/frontend/dist-prod

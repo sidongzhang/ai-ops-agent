@@ -66,6 +66,9 @@ def bind_service(session, system_id, org_id, name, target, target_id, actor_id):
 def _reply(response):
     if not response.get('ok'):
         text = str(response.get('result') or '')
+        if response.get('mode') == 'platform':
+            return {'status': 'configuration_changed' if response.get('code') == 'configuration_changed' else 'query_failed',
+                    'detail': text[:500], 'mode': 'platform'}
         upgrade = '未知命令' in text or '不支持' in text
         return {'status': 'collector_upgrade_required' if upgrade else 'collector_offline' if 'offline' in text or '离线' in text else 'query_failed',
             'detail': '自动目录需要目标采集器0.3.5，请升级完整包' if upgrade else '目标采集器或Prometheus未返回数据；不会改查本机',
@@ -82,6 +85,11 @@ def live_targets(session, system_id, org_id):
 
 
 def discover(session, system_id, org_id, actor_id):
+    from app.services import prometheus_connection as direct
+    system = require_system(session, system_id, org_id)
+    if direct.is_platform(system):
+        result = direct.test_connection(session, system_id, org_id, actor_id)
+        return {**result, 'version': 2, 'status': 'targets_discovered' if result['ok'] else 'query_failed'}
     system, descriptor, service, command = setup(session, system_id, org_id)
     response = command('prometheus_catalog', {'action': 'targets', 'service': service['name']})
     found = _reply(response)
@@ -104,6 +112,11 @@ def discover(session, system_id, org_id, actor_id):
 
 
 def confirm_scope(session, system_id, org_id, targets, actor_id):
+    from app.services import prometheus_connection as direct
+    system = require_system(session, system_id, org_id)
+    if direct.is_platform(system):
+        direct.confirm(session, system_id, org_id, targets, actor_id)
+        return (system.infra or {})['prometheus_scope']
     system, descriptor, _, _ = setup(session, system_id, org_id)
     infra = decrypt_sensitive_fields(system.infra or {})
     found = infra.get('prometheus_catalog_discovery') or {}
@@ -137,8 +150,14 @@ def status(session, system_id, org_id):
     infra = decrypt_sensitive_fields(system.infra or {})
     from app.repositories.systems import list_enabled_services_for_system
     from app.services.descriptors.builder import system_to_descriptor
-    descriptor = system_to_descriptor(system, list_enabled_services_for_system(session, system_id))
+    from app.services import prometheus_connection as direct
     try:
+        services = list_enabled_services_for_system(session, system_id)
+        if direct.is_platform(system):
+            direct.config_for(system, tested=True)
+            descriptor = direct.descriptor_for(system, services)
+        else:
+            descriptor = system_to_descriptor(system, services)
         endpoint = endpoint_identity(descriptor)
     except ValueError:
         endpoint = None
@@ -162,7 +181,8 @@ def query(session, system_id, org_id, **args):
     result = _reply(command('prometheus_catalog', validated))
     if result.get('status') in {'catalog_available', 'samples_available', 'no_current_samples', 'metric_not_found'}:
         result['source'] = {'system_id': system_id, 'collector_id': (descriptor['infra']['prometheus_scope'])['collector_id'],
-            'endpoint_identity': endpoint_identity(descriptor), 'name': '目标系统Prometheus'}
+            'endpoint_identity': endpoint_identity(descriptor), 'mode': 'platform' if descriptor['infra']['prometheus_scope'].get('mode') == 'platform' else 'collector',
+            'name': '目标系统Prometheus'}
     return result
 
 

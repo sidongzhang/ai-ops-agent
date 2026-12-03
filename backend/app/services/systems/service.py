@@ -76,6 +76,7 @@ def _build_system_out(
     collector = get_primary_collector(session, system.id)
     monitoring = get_monitoring_config(system)
     return SystemOut(
+        collector_configured=collector is not None,
         id=system.id,
         org_id=system.org_id,
         key=system.key,
@@ -107,6 +108,8 @@ def create_system(
     creator_user_id: int | None = None,
     current_user: User | None = None,
 ) -> SystemOut:
+    if 'prometheus_connection' in body.infra:
+        raise ValueError('请在创建系统后使用监控连接入口配置Prometheus，不能预置连接凭据和测试结果')
     if get_system_by_key(session, org_id, body.key):
         raise ValueError(f"key「{body.key}」在本组织下已存在")
 

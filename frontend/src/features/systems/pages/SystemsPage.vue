@@ -19,7 +19,7 @@ const summaryCards = computed(() => {
   return [
     { label: '已接入系统', value: total, detail: '当前已登记的业务系统总数' },
     { label: '平台本机托管', value: local, detail: '由平台直接探测和执行操作' },
-    { label: '远程采集系统', value: remote, detail: '依赖采集器上报和受控执行' },
+    { label: '远程接入系统', value: remote, detail: '通过监控接口或数据库连接接入' },
     { label: '已登记服务', value: services, detail: '前端、后端、数据库等全部服务' },
   ]
 })
@@ -46,12 +46,18 @@ function onSystemCreated(system) {
 }
 
 function getSystemNextStep(system) {
+  if (system.infra?.prometheus_mode === 'platform' || (!system.local && !system.collector_configured)) return system.infra?.prometheus_scope?.targets?.length ? '监控已接入，可以查看指标并开始联调' : '填写 Prometheus 地址，测试后接入监控对象'
   if (system.services.length === 0) return '先补充前端、后端、数据库等服务'
   if (system.local) return '进入详情页测试服务并启用监控'
   return '进入详情页创建采集器并让对方机器上线'
 }
 
 function getSystemAccessProgress(system) {
+  if (system.infra?.prometheus_mode === 'platform' || (!system.local && !system.collector_configured)) {
+    const config = system.infra?.prometheus_connection
+    const tested = Boolean(config?.last_test?.ok && config.last_test.revision === config.revision)
+    return system.infra?.prometheus_scope?.targets?.length && tested ? 100 : tested ? 60 : config ? 30 : 0
+  }
   const hasServices = (system.services?.length || 0) > 0
   const enabledServices = system.services?.filter((service) => service.enabled !== false).length || 0
   const collectorReady = system.local ? true : Boolean(system.restart_capability?.collector_online)
@@ -62,6 +68,7 @@ function getSystemAccessProgress(system) {
 }
 
 function getPrimaryAction(system) {
+  if (system.infra?.prometheus_mode === 'platform' || (!system.local && !system.collector_configured)) return system.infra?.prometheus_scope?.targets?.length ? { label:'查看监控',query:{tab:'metrics'} } : { label:'配置连接',query:{tab:'config',step:'prometheus'} }
   if (system.services.length === 0) return { label: '去登记服务', query: { tab: 'config', step: 'services' } }
   if (!system.local && !system.restart_capability?.collector_online) return { label: '去部署采集器', query: { tab: 'config', step: 'collector' } }
   if (!system.local && !system.restart_capability?.enabled) return { label: '补充远程控制', query: { tab: 'config', step: 'remote-actions' } }
@@ -99,15 +106,15 @@ async function destroySystem(system) {
     <!-- 空状态 -->
     <div v-if="!loading && systems.length === 0" class="empty-state">
       <div class="empty-icon">系</div>
-      <div class="empty-title">3 分钟完成首次接入</div>
-      <div class="empty-sub">按下面步骤注册系统，即可开始监控、巡检和 AI 诊断</div>
+      <div class="empty-title">连接已有监控，开始联调</div>
+      <div class="empty-sub">添加系统，填写连接信息，测试通过后查看监控并使用 AI 分析</div>
       <div class="quick-start-grid">
         <div v-for="(step, index) in QUICK_START_STEPS" :key="step.title" class="quick-start-card">
           <div class="quick-start-index">{{ index + 1 }}</div>
           <div class="quick-start-body">
             <div class="quick-start-title">{{ step.title }}</div>
             <div class="quick-start-detail">{{ step.detail }}</div>
-            <div class="quick-start-duration">约 {{ step.duration }}</div>
+
           </div>
         </div>
       </div>
@@ -132,7 +139,7 @@ async function destroySystem(system) {
           <div class="sys-head">
             <span class="sys-name">{{ sys.name }}</span>
             <a-tag :color="sys.local ? 'success' : 'processing'" style="border:none;margin:0">
-              {{ sys.local ? '平台托管' : (sys.restart_capability?.enabled ? '远程可控' : '远程采集') }}
+              {{ sys.infra?.prometheus_mode === 'platform' ? 'API 直连' : sys.local ? '平台托管' : '远程接入' }}
             </a-tag>
           </div>
           <div class="sys-key">{{ sys.key }}</div>

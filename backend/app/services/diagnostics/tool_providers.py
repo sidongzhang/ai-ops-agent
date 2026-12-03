@@ -141,6 +141,22 @@ def _resource_provider(system_id, org_id, cancel_token=None):
 
 
 def _remote_command(session: Session, system):
+    from app.services import prometheus_connection as direct
+    if direct.is_platform(system):
+        def platform_command(command, args):
+            if command != 'prometheus_catalog':
+                return {'ok': False, 'result': '该系统采用API直连；请使用监控指标工具，未配置远程日志或执行通道'}
+            from app.core.database import engine
+            from app.services.systems.access import require_system
+            from app.repositories.systems import list_enabled_services_for_system
+            try:
+                with Session(engine) as scoped:
+                    current = require_system(scoped, system.id, system.org_id)
+                    desc = direct.descriptor_for(current, list_enabled_services_for_system(scoped, current.id))
+                    return direct.command_for(scoped, current, desc)(command, args)
+            except (ValueError, LookupError) as exc:
+                return {'ok': False, 'result': str(exc), 'mode': 'platform'}
+        return platform_command
     if system.local:
         return None
     system_id = system.id

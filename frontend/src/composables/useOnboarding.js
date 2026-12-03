@@ -20,6 +20,14 @@ export function useOnboarding(system) {
 
   const steps = computed(() => {
     if (!system.value) return []
+    if (system.value.infra?.prometheus_mode === 'platform' || (!system.value.local && !system.value.collector_configured)) {
+      const config = system.value.infra?.prometheus_connection
+      const tested = Boolean(config?.last_test?.ok && config.last_test.revision === config.revision)
+      return [
+        { key:'prometheus', title:'连接监控接口', done:tested, detail:tested ? '接口连接测试已通过' : '填写对方Prometheus地址并测试连接，无需采集器', tab:'config', action:'config' },
+        { key:'prometheus', title:'接入监控对象', done:tested && Boolean(system.value.infra?.prometheus_scope?.targets?.length), detail:'确认本系统需要查看的目标，随后即可查看数据与趋势', tab:'config', action:'config' },
+      ]
+    }
     return [
       {
         key: 'services',
@@ -85,24 +93,7 @@ export function useOnboarding(system) {
 }
 
 export const QUICK_START_STEPS = [
-  {
-    title: '注册系统',
-    detail: '填写系统名称，选择本机托管或远程采集模式',
-    duration: '30 秒',
-  },
-  {
-    title: '登记服务',
-    detail: '把前端、后端、数据库、Redis、Kafka 等关键组件登记进来',
-    duration: '1 分钟',
-  },
-  {
-    title: '部署采集 / 启用监控',
-    detail: '远程系统部署采集器；本机系统直接测试并启用服务监控',
-    duration: '1 分钟',
-  },
-  {
-    title: '开启巡检',
-    detail: '配置巡检间隔和通知渠道，异常会自动进入消息中心',
-    duration: '30 秒',
-  },
+  { title:'添加系统', detail:'填写业务系统名称，创建独立的连接配置' },
+  { title:'填写连接', detail:'填写对方 Prometheus 地址；认证和证书按需提供' },
+  { title:'测试并接入', detail:'测试连接，确认监控对象，查看指标和趋势' },
 ]

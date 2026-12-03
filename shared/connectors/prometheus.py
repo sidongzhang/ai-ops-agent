@@ -66,7 +66,10 @@ def endpoint_identity(descriptor):
     service = find_prometheus_service(descriptor)
     if not service:
         raise ValueError('未登记Prometheus服务')
-    return hashlib.sha256(json.dumps([service.get('name'), prometheus_service_url(service)]).encode()).hexdigest()
+    identity = [service.get('name'), prometheus_service_url(service)]
+    if service.get('platform_revision'):
+        identity.append(service['platform_revision'])
+    return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
 
 
 def mysql_service_identity(service):

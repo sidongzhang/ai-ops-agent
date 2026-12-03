@@ -9,6 +9,7 @@ import ExternalReportsCard from '../components/ExternalReportsCard.vue'
 import PrometheusAccessCard from '../components/PrometheusAccessCard.vue'
 import BusinessMysqlCard from '../components/BusinessMysqlCard.vue'
 import MonitoringConnectionCard from '../components/MonitoringConnectionCard.vue'
+import DirectPrometheusMonitor from '../components/DirectPrometheusMonitor.vue'
 const AddServiceModal = defineAsyncComponent(() => import('../components').then((module) => module.AddServiceModal))
 const DiagnosticTemplatesCard = defineAsyncComponent(() => import('../components').then((module) => module.DiagnosticTemplatesCard))
 const MetricsTab = defineAsyncComponent(() => import('../components').then((module) => module.MetricsTab))
@@ -157,7 +158,8 @@ const enabledServicesCount = computed(() => system.value?.services?.filter((serv
 const registeredServices = computed(() => system.value?.services || [])
 const hasRegisteredService = (matcher) => registeredServices.value.some((service) => matcher(service))
 const hasHttpServices = computed(() => hasRegisteredService((service) => service.connector === 'http'))
-const hasPrometheusService = computed(() => hasRegisteredService((service) => {
+const directPrometheus = computed(() => system.value?.infra?.prometheus_mode === 'platform' || system.value?.infra?.prometheus_connection?.mode === 'platform' || Boolean(system.value && !system.value.local && !system.value.collector_configured))
+const hasPrometheusService = computed(() => Boolean(system.value?.infra?.prometheus_connection) || hasRegisteredService((service) => {
   const config = service.config || {}
   const name = String(service.name || '').toLowerCase()
   return service.connector === 'prometheus' || name.includes('prometheus') || Number(config.port) === 9090
@@ -178,7 +180,7 @@ const hasMysqlService = computed(() => hasRegisteredService((service) => {
   return service.connector === 'tcp' && (name.includes('mysql') || Number(config.port) === 3306)
 }))
 const hasRestartTargets = computed(() => (system.value?.restart_capability?.services || []).some((item) => item.restartable))
-const hasRemoteOpsCapabilities = computed(() => hasRestartTargets.value || hasRedisService.value || hasKafkaService.value)
+const hasRemoteOpsCapabilities = computed(() => !directPrometheus.value && (hasRestartTargets.value || hasRedisService.value || hasKafkaService.value))
 const hasMetricsCapabilities = computed(() => (
   hasPrometheusService.value || hasRedisService.value || hasKafkaService.value || hasMysqlService.value || hasHttpServices.value
 ))
@@ -188,7 +190,7 @@ const databaseReady = computed(() => {
   const config = system.value?.infra?.database_connection || {}
   return Boolean(config.enabled && config.last_test?.ok && config.last_test.revision === config.revision)
 })
-const showCollectorCard = computed(() => !system.value?.local)
+const showCollectorCard = computed(() => !system.value?.local && !directPrometheus.value)
 const notifyChannelsSummary = computed(() => {
   const channels = system.value?.notify?.channels || []
   if (!channels.length) return '仅站内'
@@ -204,8 +206,8 @@ const overviewSummaryCards = computed(() => {
     },
     {
       label: '当前状态',
-      value: system.value?.infra?.prometheus_only ? '由 Prometheus 监控' : health.value ? (health.value.healthy ? '全部正常' : '存在异常') : '待探活',
-      detail: system.value?.infra?.prometheus_only ? '在监控页查看各项指标' : health.value ? '来自最新健康探测结果' : '点击后会自动刷新',
+      value: directPrometheus.value ? (system.value.infra?.prometheus_scope?.targets?.length ? '监控已接入' : '待配置连接') : system.value?.infra?.prometheus_only ? '由 Prometheus 监控' : health.value ? (health.value.healthy ? '全部正常' : '存在异常') : '待探活',
+      detail: (directPrometheus.value || system.value?.infra?.prometheus_only) ? '在监控页查看各项指标' : health.value ? '来自最新健康探测结果' : '点击后会自动刷新',
     },
     {
       label: '巡检周期',
@@ -222,16 +224,17 @@ const overviewSummaryCards = computed(() => {
 
 const quickActions = computed(() => [
   { label: '数据连接', type: 'primary', action: () => focusConfigSection('connections') },
-  ...(system.value?.infra?.prometheus_only ? [] : [{ label: '重新探活', type: 'default', action: runHealth }]),
+  ...((directPrometheus.value || system.value?.infra?.prometheus_only) ? [] : [{ label: '重新探活', type: 'default', action: runHealth }]),
   { label: '刷新消息', type: 'default', action: loadSystemMessages },
   { label: '知识库', type: 'primary', action: () => router.push(`/systems/${props.id}/knowledge`) },
 ])
 const systemAccessTag = computed(() => {
   if (!system.value) return ''
+  if (directPrometheus.value) return 'API 直连'
   if (system.value.local) return '平台托管'
   return system.value.restart_capability?.enabled ? '远程可控' : '远程接入'
 })
-const { metrics, metricsLoading } = useMetricsPolling(props.id, 30000, { enabled: () => Boolean(system.value?.local && activeTab.value === 'metrics') })
+const { metrics, metricsLoading } = useMetricsPolling(props.id, 30000, { enabled: () => Boolean(system.value?.local && !directPrometheus.value && activeTab.value === 'metrics') })
 
 async function loadDailyReportConfig() {
   try {
@@ -349,7 +352,7 @@ onMounted(async () => {
   await loadSystem()
   loadSystemMessages()
   loadSystemAudit()
-  if (hasAnyServices.value && !system.value?.infra?.prometheus_only) runHealth()
+  if (hasAnyServices.value && !system.value?.infra?.prometheus_only && !directPrometheus.value) runHealth()
   if (tab === 'config' && typeof route.query.step === 'string') {
     await focusConfigSection(route.query.step)
   }
@@ -371,7 +374,7 @@ onMounted(async () => {
           {{ systemAccessTag }}
         </a-tag>
         <!-- 全局健康灯 -->
-        <span v-if="health && !system.infra?.prometheus_only" :class="['health-badge', health.healthy ? 'health-badge--ok' : 'health-badge--err']">
+        <span v-if="health && !system.infra?.prometheus_only && !directPrometheus" :class="['health-badge', health.healthy ? 'health-badge--ok' : 'health-badge--err']">
           {{ health.healthy ? '● 全部正常' : '● 存在异常' }}
         </span>
       </div>
@@ -396,7 +399,7 @@ onMounted(async () => {
               <a-tag :color="system.local ? 'success' : 'processing'" style="border:none;margin:0">
                 {{ systemAccessTag }}
               </a-tag>
-              <span v-if="health && !system.infra?.prometheus_only" :class="['health-badge', health.healthy ? 'health-badge--ok' : 'health-badge--err']">
+              <span v-if="health && !system.infra?.prometheus_only && !directPrometheus" :class="['health-badge', health.healthy ? 'health-badge--ok' : 'health-badge--err']">
                 {{ health.healthy ? '● 全部正常' : '● 存在异常' }}
               </span>
             </div>
@@ -461,7 +464,7 @@ onMounted(async () => {
             </div>
           </a-card>
 
-          <a-card v-if="system.infra?.prometheus_only" class="panel-card" title="监控来源">
+          <a-card v-if="directPrometheus || system.infra?.prometheus_only" class="panel-card" title="监控来源">
             <p>通过远程 Prometheus 查看主机和各组件的指标。</p>
             <a-button size="small" @click="activeTab = 'metrics'">查看监控指标</a-button>
           </a-card>
@@ -479,7 +482,7 @@ onMounted(async () => {
               : (system.restart_capability.reason || '当前系统暂不支持自动重启')"
           />
           <a-alert
-            v-if="health && !system.infra?.prometheus_only"
+            v-if="health && !system.infra?.prometheus_only && !directPrometheus"
             :type="health.healthy ? 'success' : 'error'"
             :message="health.healthy ? '所有服务正常' : '存在异常服务'"
             show-icon style="margin-bottom:12px"
@@ -511,7 +514,7 @@ onMounted(async () => {
             empty-sub="接入上报、告警处理和人工确认记录会出现在这里"
           />
           </a-card>
-          <details v-if="hasAnyServices" class="advanced-settings">
+          <details v-if="hasAnyServices && !directPrometheus" class="advanced-settings">
           <summary><strong>服务日志</strong><span>排查具体问题时展开查看</span></summary>
           <ServiceLogsCard
             :system-id="props.id"
@@ -532,13 +535,14 @@ onMounted(async () => {
         <a-empty v-if="!hasPrometheusService && !(system.local && hasMetricsCapabilities)" description="还没有可查看的监控来源">
           <a-button type="primary" @click="focusConfigSection('prometheus')">配置监控连接</a-button>
         </a-empty>
-        <PrometheusAccessCard v-if="!system.local && hasPrometheusService" :system-id="props.id" :services="system.services" :active="activeTab === 'metrics'" :prometheus-only="system.infra?.prometheus_only === true" />
-        <MetricsTab v-if="system.local && hasMetricsCapabilities" :system-id="props.id" :metrics="metrics" :metrics-loading="metricsLoading" :services="system.services" />
+        <PrometheusAccessCard v-if="!directPrometheus && !system.local && hasPrometheusService" :system-id="props.id" :services="system.services" :active="activeTab === 'metrics'" :prometheus-only="system.infra?.prometheus_only === true" />
+        <DirectPrometheusMonitor v-if="directPrometheus && hasPrometheusService" :key="props.id" :system-id="props.id" :active="activeTab === 'metrics'" @configure="focusConfigSection('prometheus')" />
+        <MetricsTab v-if="!directPrometheus && system.local && hasMetricsCapabilities" :system-id="props.id" :metrics="metrics" :metrics-loading="metricsLoading" :services="system.services" />
       </a-tab-pane>
 
       <!-- ③ 诊断 -->
       <a-tab-pane key="diagnose" tab="AI 诊断">
-        <DiagnosisPanel v-if="hasAnyServices || databaseReady"
+        <DiagnosisPanel v-if="hasAnyServices || databaseReady || (directPrometheus && hasPrometheusService)"
           :system-id="props.id" :restart-capability="system.restart_capability" :draft-question="diagnosisDraftQuestion" />
         <a-empty v-else description="先添加数据库连接或监控来源，再向机器人提问。">
           <a-button type="primary" @click="focusConfigSection('connections')">配置数据连接</a-button>
@@ -558,10 +562,8 @@ onMounted(async () => {
               </a-space>
             </div>
             <div ref="prometheusSectionRef">
-              <MonitoringConnectionCard :services="system.services" :system-local="system.local"
-                :collector-online="Boolean(system.restart_capability?.collector_online)" :testing="connectionTestingId !== null"
-                @add="openAddSvc('prometheus')" @manage="focusConfigSection('services')"
-                @test="testService" @enable="enableService" @view="activeTab = 'metrics'" />
+              <MonitoringConnectionCard :key="props.id" :system-id="props.id"
+                @connected="loadSystem" @view="activeTab = 'metrics'" />
             </div>
             <div ref="databaseSectionRef">
               <BusinessMysqlCard :key="props.id" :system-id="props.id"
@@ -571,7 +573,7 @@ onMounted(async () => {
           <details class="advanced-settings" :open="advancedSettingsOpen" @toggle="advancedSettingsOpen = $event.target.open">
             <summary><strong>高级设置</strong><span>服务、采集器、告警与其他管理</span></summary>
             <div v-if="advancedSettingsOpen" class="advanced-settings-content">
-          <div v-if="hasAnyServices" ref="monitoringSectionRef">
+          <div v-if="hasAnyServices && !directPrometheus" ref="monitoringSectionRef">
           <a-card class="panel-card config-section-card" title="巡检与告警">
             <MonitoringConfigCard :system-id="props.id" :system="system" />
             <NotifyConfigCard

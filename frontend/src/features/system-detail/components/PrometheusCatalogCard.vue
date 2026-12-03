@@ -8,10 +8,11 @@ import { catalogSearchTerm, displayMetricValue, filterMetricOption, metricDispla
 const props = defineProps({
   systemId: { type: String, required: true },
   compact: Boolean,
+  scopeManaged: Boolean,
 })
 const emit = defineEmits(['scope-saved'])
 const auth = useAuthStore()
-const canDiscover = computed(() => ['owner', 'operator'].includes(auth.user?.role))
+const canDiscover = computed(() => !props.scopeManaged && ['owner', 'operator'].includes(auth.user?.role))
 const canConfirm = computed(() => auth.user?.role === 'owner')
 const base = computed(() => `/systems/${props.systemId}/prometheus-access/catalog`)
 const state = ref({}), selected = ref([]), directory = ref(null), samples = ref(null)
@@ -101,7 +102,7 @@ watch(() => props.systemId, () => { generation++; loading.value = false; reset()
       <a-button v-if="canDiscover" :loading="loading" @click="discover">{{ compact ? '查看可配置目标' : '发现抓取目标' }}</a-button>
       <span class="muted">{{ state.scope ? `已确认 ${state.scope.targets.length} 个目标` : '尚未确认读取范围' }}</span>
     </a-space>
-    <details v-if="state.discovery" :open="compact" class="scope-config">
+    <details v-if="state.discovery && !scopeManaged" :open="compact" class="scope-config">
       <summary>目标范围{{ state.discovery.truncated ? '（仅列前100个）' : '' }}</summary>
       <p class="muted">只选择属于本系统的 job／instance。新抓取目标不会自动扩大读取权限；确认不会更改对方采集配置。</p>
       <a-checkbox-group v-if="canConfirm" v-model:value="selected" class="target-list">
@@ -164,7 +165,7 @@ watch(() => props.systemId, () => { generation++; loading.value = false; reset()
         <details v-if="samples.metadata?.help || samples.source || samples.warnings?.length">
           <summary>指标说明与来源</summary>
           <p v-if="samples.metadata?.help">{{ samples.metadata.help }}</p>
-          <p v-if="samples.source" class="muted">来源：系统 #{{ samples.source.system_id }} · 采集器 #{{ samples.source.collector_id }}。时间为 Prometheus 的查询求值时间。</p>
+          <p v-if="samples.source" class="muted">来源：系统 #{{ samples.source.system_id }} · {{ samples.source.mode === 'platform' ? '平台直连' : `采集器 #${samples.source.collector_id}` }}。时间为 Prometheus 的查询求值时间。</p>
           <p v-if="samples.warnings?.length" class="muted">{{ samples.warnings.join('；') }}</p>
         </details>
       </div>

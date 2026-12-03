@@ -3,6 +3,8 @@ import json
 import math
 import re
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 import requests
 from connectors.prometheus import (
@@ -18,6 +20,17 @@ MAX_NAMES = 5000
 MAX_ROWS = 50
 MAX_POINTS = 300
 _CACHE = {}
+_TRANSPORT = ContextVar('prometheus_catalog_transport', default=None)
+
+
+@contextmanager
+def using_transport(reader):
+    token = _TRANSPORT.set(reader)
+    try:
+        yield
+    finally:
+        _TRANSPORT.reset(token)
+
 _SECRET = re.compile(r'password|passwd|secret|token|credential|authorization', re.IGNORECASE)
 
 
@@ -39,11 +52,14 @@ def target_labels(value):
 
 def metric_scope(descriptor):
     scope = (descriptor.get('infra') or {}).get('prometheus_scope') or {}
-    if scope.get('endpoint_identity') != endpoint_identity(descriptor) or not scope.get('collector_id'):
+    source = find_prometheus_service(descriptor) or {}
+    direct = (scope.get('mode') == 'platform' and source.get('platform_revision')
+              and scope.get('connection_revision') == source.get('platform_revision'))
+    if scope.get('endpoint_identity') != endpoint_identity(descriptor) or not (scope.get('collector_id') or direct):
         raise ValueError('请管理员先确认本系统允许读取的指标目标；不会自动查询其他系统')
     targets = scope.get('targets')
-    if not isinstance(targets, list) or not 1 <= len(targets) <= 10:
-        raise ValueError('已确认目标范围无效，最多10个目标')
+    if not isinstance(targets, list) or not 1 <= len(targets) <= (50 if direct else 10):
+        raise ValueError('已确认目标范围无效，请重新选择监控目标')
     return [target_labels(t) for t in targets]
 
 
@@ -105,6 +121,9 @@ def prepare(descriptor, args):
 
 def _get(url, path, params=None):
     """Bound bytes before JSON parsing, including chunked responses."""
+    transport = _TRANSPORT.get()
+    if transport is not None:
+        return transport(url, path, params)
     deadline = time.monotonic() + 12
     with requests.get(url + '/api/v1/' + path, params=params, timeout=(3, 7), allow_redirects=False, stream=True) as response:
         if response.status_code != 200:

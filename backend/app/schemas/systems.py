@@ -195,6 +195,7 @@ class RestartExecuteOut(BaseModel):
 
 
 class SystemOut(BaseModel):
+    collector_configured: bool = False
     id: int
     org_id: int
     key: str
