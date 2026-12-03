@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue'
-import { displayMetricValue } from './prometheusMetricNames'
+import { compactValue } from './monitorResources'
 
 const props = defineProps({ series: { type: Object, required: true } })
 const height = 140
@@ -25,7 +25,7 @@ const scale = computed(() => {
 const axisLabels = computed(() => maximum.value === minimum.value
   ? [format(maximum.value)] : [format(maximum.value), format((maximum.value + minimum.value) / 2), format(minimum.value)])
 const timeFormat = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-const format = value => displayMetricValue(value, props.series.metric, props.series.unit)
+const format = value => compactValue(value, props.series.metric, props.series.unit)
 const clock = value => timeFormat.format(value * 1000)
 </script>
 

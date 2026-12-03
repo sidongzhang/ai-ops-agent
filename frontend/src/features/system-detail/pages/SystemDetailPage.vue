@@ -528,7 +528,7 @@ onMounted(async () => {
 
       <!-- ② 监控 -->
       <a-tab-pane key="metrics" tab="监控">
-        <div class="monitoring-toolbar">
+        <div v-if="!directPrometheus" class="monitoring-toolbar">
           <span>查看已接入的监控数据</span>
           <a-button size="small" @click="focusConfigSection('prometheus')">管理监控连接</a-button>
         </div>
