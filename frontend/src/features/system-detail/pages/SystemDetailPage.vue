@@ -132,6 +132,7 @@ const route = useRoute()
 const activeTab = ref('overview')
 const connectionsSectionRef = ref(null)
 const databaseSectionRef = ref(null)
+const integrationSectionRef = ref(null)
 const prometheusSectionRef = ref(null)
 const advancedSettingsOpen = ref(false)
 const databaseStatus = ref(null)
@@ -334,6 +335,7 @@ async function focusConfigSection(stepKey = 'connections') {
   const refMap = {
     connections: connectionsSectionRef,
     database: databaseSectionRef,
+    integration: integrationSectionRef,
     prometheus: prometheusSectionRef,
     services: servicesSectionRef,
     collector: collectorSectionRef,
@@ -559,6 +561,7 @@ onMounted(async () => {
               <a-space wrap>
                 <a-button @click="focusConfigSection('prometheus')">监控连接</a-button>
                 <a-button @click="focusConfigSection('database')">数据库连接</a-button>
+                <a-button @click="focusConfigSection('integration')">对方系统接入</a-button>
               </a-space>
             </div>
             <div ref="prometheusSectionRef">
@@ -570,6 +573,7 @@ onMounted(async () => {
                 @status-change="databaseStatus = $event" @diagnose="activeTab = 'diagnose'" />
             </div>
           </section>
+          <div ref="integrationSectionRef"><SystemTokensCard :system-id="props.id" :system-key="system?.key" /></div>
           <details class="advanced-settings" :open="advancedSettingsOpen" @toggle="advancedSettingsOpen = $event.target.open">
             <summary><strong>高级设置</strong><span>{{ system.collector_enabled === false ? '报告接入与其他管理' : '服务、采集器、告警与其他管理' }}</span></summary>
             <div v-if="advancedSettingsOpen" class="advanced-settings-content">
@@ -645,7 +649,6 @@ onMounted(async () => {
           </div>
 
               <ExternalReportsCard :system-id="props.id" />
-              <SystemTokensCard :system-id="props.id" :system-key="system?.key" />
             </div>
           </details>
         </div>

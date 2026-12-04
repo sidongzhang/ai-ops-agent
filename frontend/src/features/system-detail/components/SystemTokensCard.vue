@@ -16,11 +16,20 @@ const deletingId = ref(null)
 const createdToken = ref(null)
 const guideOpen = ref([])
 const form = reactive({
-  name: '外部系统接入凭证',
-  scopes: ['log:analyze'],
+  name: '外部系统问答凭证',
+  scopes: ['diagnosis:run', 'diagnosis:read'],
 })
-const apiBase = import.meta.env.VITE_API_BASE ?? 'http://localhost:8000'
+const apiBase = new URL(import.meta.env.VITE_API_BASE || '/', window.location.origin).toString().replace(/\/$/, '')
 const apiExamples = computed(() => ({
+  diagnosis: `curl -X POST ${apiBase}/openapi/v1/diagnoses \\
+  -H "Authorization: Bearer <TOKEN>" \\
+  -H "X-System-Code: ${props.systemKey || '<系统编码>'}" \\
+  -H "Content-Type: application/json" \\
+  -d '{"question":"现在MySQL状态怎么样","actor_id":"user-001","idempotency_key":"svom-question-001"}'
+
+curl ${apiBase}/openapi/v1/diagnoses/<返回的id> \\
+  -H "Authorization: Bearer <TOKEN>" \\
+  -H "X-System-Code: ${props.systemKey || '<系统编码>'}"`,
   log: `curl -X POST ${apiBase}/openapi/v1/log-analysis \\
   -H "Authorization: Bearer <TOKEN>" \\
   -H "X-System-Code: ${props.systemKey || '<系统编码>'}" \\
@@ -131,16 +140,21 @@ onMounted(loadTokens)
 </script>
 
 <template>
-  <a-card class="panel-card config-section-card" title="开放接口">
+  <a-card class="panel-card config-section-card" title="对方系统接入">
     <template #extra>
       <a-button size="small" :loading="loading" @click="loadTokens">刷新</a-button>
     </template>
 
     <div class="token-body">
       <div class="token-summary">
-        给<strong>对方业务系统</strong>发 API 凭证，让它们不用登录控制台，就能向平台推送日志、告警或健康状态。
-        系统编码：<code>{{ systemKey || '—' }}</code>
+        让<strong>对方业务系统</strong>通过接口向 Agent 提问并读取回答，使用此系统已接入的监控、数据库和知识资料；也可按需授权日志、告警和报告接口。
       </div>
+
+      <div class="integration-fields">
+        <div><label>AIOps 控制面地址（base_url）</label><a-input :value="apiBase" readonly aria-label="AIOps控制面地址"><template #addonAfter><a-button size="small" type="link" @click="copyText(apiBase)">复制</a-button></template></a-input></div>
+        <div><label>系统编码（system_code）</label><a-input :value="systemKey" readonly aria-label="AIOps系统编码"><template #addonAfter><a-button size="small" type="link" @click="copyText(systemKey)">复制</a-button></template></a-input></div>
+      </div>
+      <p class="integration-note">问答接入需要“发起 Agent 问答”和“读取问答结果”两项权限。Token 由对方后端保存。操作确认密钥用于另行接入的审批执行通道，普通问答不需要填写。</p>
 
       <div v-if="createdToken" class="created-token">
         <div class="created-title">新 Token 明文（仅显示一次）</div>
@@ -149,7 +163,9 @@ onMounted(loadTokens)
 
       <div class="token-create">
         <a-input v-model:value="form.name" placeholder="凭证名称，例如：生产环境上报" />
-        <a-select v-model:value="form.scopes" mode="multiple" style="min-width:240px">
+        <a-select v-model:value="form.scopes" mode="multiple" aria-label="接入权限" style="min-width:240px">
+          <a-select-option value="diagnosis:run">发起 Agent 问答</a-select-option>
+          <a-select-option value="diagnosis:read">读取问答结果</a-select-option>
           <a-select-option value="log:analyze">上传日志并分析</a-select-option>
           <a-select-option value="log:alert">上传错误日志告警</a-select-option>
           <a-select-option value="alert:create">上报告警</a-select-option>
@@ -206,6 +222,11 @@ onMounted(loadTokens)
       <a-collapse v-model:activeKey="guideOpen" ghost expand-icon-position="start" class="token-guide">
         <a-collapse-panel key="guide" header="调用方式（curl）">
           <div class="example-block">
+            <div class="example-title"><span>发起问答并查询结果</span><a-button size="small" type="link" @click="copyText(apiExamples.diagnosis)">复制</a-button></div>
+            <p>创建请求返回 id 后，按该 id 查询，直到 status 为 success、failed 或 cancelled。每个新问题使用不同的 idempotency_key，同一请求重试保留原值。</p>
+            <pre>{{ apiExamples.diagnosis }}</pre>
+          </div>
+          <div class="example-block">
             <div class="example-title"><span>上传日志并分析</span><a-button size="small" type="link" @click="copyText(apiExamples.log)">复制</a-button></div>
             <pre>{{ apiExamples.log }}</pre>
           </div>
@@ -236,6 +257,8 @@ onMounted(loadTokens)
 </template>
 
 <style scoped>
+.integration-fields { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:14px; }.integration-fields label { display:block; margin-bottom:7px; font-size:13px; }.integration-note { margin:0; color:var(--text-secondary); font-size:12px; line-height:1.7; }
+@media(max-width:640px) { .integration-fields { grid-template-columns:minmax(0,1fr); } }
 .panel-card {
   margin-top: 16px;
   border: 1px solid var(--border-color);
