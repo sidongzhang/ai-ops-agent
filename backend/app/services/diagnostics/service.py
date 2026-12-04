@@ -407,6 +407,8 @@ def _finalize_report(
                 }
             )
     else:
+        if result is not None:
+            values.update(model=result.model, duration_ms=result.duration_ms, tool_calls=result.tool_calls)
         if "账本" in error:
             values.update(usage_complete=False,usage_gap_reason="accounting_unavailable")
         values.update(
@@ -537,7 +539,7 @@ def complete_diagnosis_report(
                         run_id=partial.run_id, conversation_id=partial.conversation_id, engine=partial.engine,
                         engine_version=partial.engine_version, history_schema_version=partial.history_schema_version, resumable=partial.resume_safe)
                 try:
-                    _finalize_report(report_id, org_id, system_id, status="failed", error=str(exc))
+                    _finalize_report(report_id, org_id, system_id, status="failed", error=str(exc), result=partial)
                 except Exception:  # noqa: BLE001
                     log.exception("[diagnose] 写入失败状态也失败 report_id=%s", report_id)
                 # 自改进：失败案例进候选队列（人工审核后才入库，失败静默）
@@ -779,7 +781,8 @@ def diagnose_system(
     if follow_up_report_id:
         prev_report = session.get(DiagnosisReport, follow_up_report_id)
         if prev_report and prev_report.org_id == org_id and prev_report.system_id == system.id:
-            prev_answer = (prev_report.answer or "")[:1200]
+            from app.agent.harness.answer_protocol import display_answer
+            prev_answer = display_answer(prev_report.answer)[:1200]
             conversation_context = (
                 f"上一轮问题: {(prev_report.question or '')[:300]}\n"
                 f"上一轮结论: {prev_answer}"

@@ -8,9 +8,9 @@ defineProps({ stream: Object, status: String, renderMd: Function })
     <template v-for="item in stream.messages" :key="item.id">
       <details v-if="item.text && (item.state === 'failed' || item.state === 'process' || status === 'success')">
         <summary>{{ item.state === 'failed' ? '此前尝试失败' : '过程消息' }}</summary>
-        <div class="md" v-html="renderMd(item.text)" />
+        <div class="md" v-html="renderMd(item.text, status === 'running')" />
       </details>
-      <div v-else-if="item.text" class="md" v-html="renderMd(item.text)" />
+      <div v-else-if="item.text" class="md" v-html="renderMd(item.text, status === 'running')" />
     </template>
   </div>
 </template>

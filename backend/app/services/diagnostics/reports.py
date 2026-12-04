@@ -77,7 +77,9 @@ def _report_out(row: DiagnosisReport, session: Session | None = None, *, perform
     `unverified_reason` 是读取时派生的（见 models.diagnostics），用于把
     "success 但没做任何取证"的报告显式标出来，避免"没干活"被当成"干完了"。
     """
+    from app.agent.harness.answer_protocol import display_answer, display_draft
     payload = row.model_dump()
+    payload["answer"] = display_answer(payload.get("answer"))
     payload["unverified_reason"] = row.unverified_reason
     # Keep the existing Java map contract; display drafts never enter prompt context.
     context = dict(payload.get("business_context") or {})
@@ -87,6 +89,7 @@ def _report_out(row: DiagnosisReport, session: Session | None = None, *, perform
         cached = read_cached(row.id)
         if cached and (not draft or cached.get("sequence", 0) >= draft.get("sequence", 0)):
             draft = cached
+    draft = display_draft(draft)
     if draft: context["answer_stream"] = draft
     payload["business_context"] = context
     if session is not None:

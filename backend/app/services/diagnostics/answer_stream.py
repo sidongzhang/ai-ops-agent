@@ -88,7 +88,8 @@ class AnswerRecorder:
             self.changed.set()
 
     def _snapshot(self):
-        with self.lock: return copy.deepcopy(self.state)
+        from app.agent.harness.answer_protocol import display_draft
+        with self.lock: return display_draft(copy.deepcopy(self.state))
 
     def _save(self, state):
         from .session import session as db_session

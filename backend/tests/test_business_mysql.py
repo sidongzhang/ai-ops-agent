@@ -325,3 +325,13 @@ def test_status_permission_failure_is_not_an_empty_or_zero_result(db, driver, mo
     assert driver.opened[-1][1].closed
     entries = db.exec(select(AuditLog).where(AuditLog.event_type=='database_connection.queried')).all()
     assert entries[-1].status == 'failed'
+
+
+def test_table_discovery_filters_names_with_bound_literal_keyword(db, driver):
+    ready(db, driver)
+    keyword = "trigger_!%' OR 1=1"
+    result = service.query(db, 1, 1, service.Query(operation='tables', table=keyword), 'owner')
+    sql, params = driver.calls[-1]
+    assert "TABLE_SCHEMA=%s AND TABLE_NAME LIKE %s ESCAPE '!'" in sql
+    assert keyword not in sql and params == ('algp', "%trigger!_!!!%' OR 1=1%", 101, 0)
+    assert result['rows'][0]['table_name'] == 't_trigger'

@@ -267,7 +267,7 @@ function requestRestart(name) {
           </div>
           <div v-else class="agent-response">
             <AnswerPresentation :tool-calls="message.toolCalls" :status="message.status" :progress="message.text" :stream="message.answerStream" :preparation="message.preparation" :validation="message.evidenceValidation" :unverified="message.unverifiedReason">
-              <template #draft="{ text }"><div class="md" v-html="renderMd(text)" /></template>
+              <template #draft="{ text }"><div class="md" v-html="renderMd(text, true)" /></template>
               <div v-if="message.status !== 'running'" class="agent-answer md" v-html="renderMd(message.text)" />
               <RepairProposal v-if="message.repair" :repair="message.repair" :system-id="systemId" :can-approve="!!restartCapability?.has_permission"
                 @updated="workflow => updateRepair(message, workflow)" @target="name => requestRestart(name)" />

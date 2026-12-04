@@ -16,7 +16,7 @@ from pydantic_ai.messages import (
 
 from app.agent.lazy_agent import LazyAgent
 from app.core.config import settings
-from app.agent.runtime.contracts import RuntimeResult as DiagnosisRun, RuntimeBudgetExceeded
+from app.agent.runtime.contracts import RuntimeResult as DiagnosisRun, RuntimeBudgetExceeded, RuntimeExecutionError
 from app.agent.harness.budget import RequestBudget, ToolBudget
 from app.agent.harness.context_data import CONTEXT_RULES
 from .request_control import ModelRequestGuard
@@ -310,7 +310,9 @@ def diagnose_with_details(
                         cancel_token=cancel_token, usage=run_usage, usage_limits=run_limits, request_budget=request_budget, on_progress=on_progress, on_phase=on_phase,
                     chat_deps=deps if chat_only or followup_profile else None, chat_context=chat_context,
                     )
-        answer = _normalize_answer(result.output)
+        from app.agent.harness.answer_protocol import contains_tool_protocol, INCOMPLETE
+        invalid_protocol = contains_tool_protocol(result.output)
+        answer = INCOMPLETE if invalid_protocol else _normalize_answer(result.output)
         usage = result.usage
         if request_budget.closeout and request_budget.closeout.snapshot()['active']:
             from app.agent.harness.closeout import NOTICE
@@ -348,7 +350,7 @@ def diagnose_with_details(
         # 开启后模型算错的数字会被当作"权威依据"污染后续诊断。
         # 修复：runbook 必须写到与检索一致的数字 system_id（旧版用 descriptor id
         # "org{n}-{key}" 建目录，检索却查 docs/<数字id>，经验回写从未被命中过）。
-        if settings.diagnosis_auto_runbook and not chat_only:
+        if settings.diagnosis_auto_runbook and not chat_only and not invalid_protocol:
             _append_to_runbook(system_id, descriptor, question, answer)
 
         # 合并子代理冒泡的工具调用（nested_tool_calls 由 investigate 写入 deps），
@@ -360,7 +362,7 @@ def diagnose_with_details(
             for c in (deps.nested_tool_calls or [])
             if c.get("tool") and c.get("status") != "started"
         ]
-        return DiagnosisRun(
+        completed = DiagnosisRun(
             answer=answer,
             model=model_name,
             duration_ms=round(elapsed * 1000),
@@ -371,6 +373,10 @@ def diagnose_with_details(
             run_id=str(getattr(result, "run_id", "") or ""),
             usage_json=_usage_json(usage, gap_reasons=deps.usage_gaps, request_budget=request_budget),
         )
+        if invalid_protocol:
+            completed.resume_safe = False
+            raise RuntimeExecutionError(INCOMPLETE, partial_result=completed)
+        return completed
     except RunCancelled as exc:
         return _cancelled_run(exc, model_name, started_at, deps)
     except (UsageLimitExceeded, ToolAuditError, RuntimeBudgetExceeded) as exc:

@@ -132,8 +132,14 @@ def execute(config, body, *, testing=False):
         sql = ''  # Executed only by read_server_status's fixed statements below.
     elif body.operation == 'tables':
         sql = ('SELECT TABLE_NAME AS table_name, TABLE_TYPE AS table_type, TABLE_COMMENT AS comment '
-               'FROM information_schema.TABLES WHERE TABLE_SCHEMA=%s ORDER BY TABLE_NAME LIMIT %s OFFSET %s')
-        params = (database, maximum + 1, body.offset)
+               'FROM information_schema.TABLES WHERE TABLE_SCHEMA=%s')
+        params = (database,)
+        if body.table:
+            keyword = body.table.replace('!', '!!').replace('%', '!%').replace('_', '!_')
+            sql += " AND TABLE_NAME LIKE %s ESCAPE '!'"
+            params += ('%' + keyword + '%',)
+        sql += ' ORDER BY TABLE_NAME LIMIT %s OFFSET %s'
+        params += (maximum + 1, body.offset)
     elif body.operation == 'schema':
         if not _IDENTIFIER.fullmatch(body.table):
             raise ValueError('请选择本业务库中的一个表名')

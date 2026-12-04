@@ -1,3 +1,4 @@
+import { displayAnswer } from './answerProtocol'
 import { confirmOperation } from './confirmOperation'
 import { nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { message } from 'ant-design-vue'
@@ -419,7 +420,8 @@ export function useDiagnosisChat(systemId) {
     // 工作流已持久化到服务端，保留空实现以兼容现有调用。
   }
 
-  function renderMd(text) {
+  function renderMd(text, pending = false) {
+    text = displayAnswer(text, pending)
     if (markdownReady.value && markedParser) return DOMPurify.sanitize(markedParser.parse(text || ''))
     return escapeHtml(text || '').replaceAll('\n', '<br />')
   }

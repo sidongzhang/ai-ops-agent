@@ -10,6 +10,7 @@ import time
 
 from .session import session as db_session
 from .reports import get_diagnosis_report
+from app.agent.harness.answer_protocol import display_draft
 
 
 def read_snapshot(report_id: int, system_id: int, org_id: int) -> dict:
@@ -65,7 +66,7 @@ async def report_events(request, report_id: int, system_id: int, org_id: int, cu
                 try:
                     raw = await client.get(key(report_id))
                     if raw:
-                        text = json.loads(raw)
+                        text = display_draft(json.loads(raw))
                         revision = (text.get('stream_id'), text.get('sequence'))
                         if revision != last_text:
                             yield 'event: answer\ndata: ' + json.dumps({'id':report_id, 'answer_stream':text}, ensure_ascii=False) + '\n\n'
