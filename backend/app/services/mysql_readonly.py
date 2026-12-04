@@ -93,10 +93,22 @@ def value_for_json(value):
     return str(value)[:2000], True
 
 
-
 # Fixed, non-sensitive server observations. User SQL still stays inside its business database.
 _STATUS_SQL = "SHOW GLOBAL STATUS WHERE Variable_name IN ('Threads_connected','Threads_running','Max_used_connections','Questions','Queries','Slow_queries','Uptime','Connections','Aborted_connects','Aborted_clients')"
 _VARIABLES_SQL = "SHOW GLOBAL VARIABLES WHERE Variable_name IN ('max_connections','slow_query_log','long_query_time','log_output','performance_schema')"
+
+
+_STATUS_DESCRIPTIONS = {
+    'Slow_queries': '超过执行时长阈值的累计查询数；慢日志关闭仍会计数，不能据此判断这些查询发生在关闭前；不是慢日志行数，也不代表今日次数或全部性能问题。',
+    'Aborted_connects': '失败的连接尝试累计数，不是连接中断次数。',
+    'Aborted_clients': '客户端未正常关闭等原因造成的连接中断累计数。',
+    'Threads_connected': '该MySQL实例当前连接数，包含本次查询连接，不是algp单库连接数。',
+    'Questions': '客户端执行的语句累计数，需两次快照计算速率，不是当前QPS。',
+    'Queries': '服务器执行的语句累计数，包含存储程序内语句；不是当前QPS。',
+    'Uptime': 'MySQL服务器已运行的秒数。',
+    'slow_query_log': '当前慢SQL日志开关；关闭时不写入慢SQL正文，但慢查询计数仍可增加。',
+    'long_query_time': '当前慢查询时长阈值（秒），不是所有性能问题的判断标准；不证明历史阈值始终未变。',
+}
 
 
 def read_server_status(cursor):
@@ -104,7 +116,8 @@ def read_server_status(cursor):
     for kind, sql in [('status', _STATUS_SQL), ('variable', _VARIABLES_SQL)]:
         cursor.execute(sql)
         for item in cursor.fetchmany(25):
-            rows.append({'kind': kind, 'name': item['Variable_name'], 'value': item['Value']})
+            rows.append({'kind': kind, 'name': item['Variable_name'], 'value': item['Value'],
+                         'description': _STATUS_DESCRIPTIONS.get(item['Variable_name'], '')})
     return rows
 
 
@@ -147,7 +160,7 @@ def execute(config, body, *, testing=False):
         cursor.execute('START TRANSACTION READ ONLY')
         if not testing and body.operation == 'status':
             rows = read_server_status(cursor)
-            columns, cut = ['kind', 'name', 'value'], False
+            columns, cut = ['kind', 'name', 'value', 'description'], False
         else:
             cursor.execute(sql, params)
             if cursor.description and len(cursor.description) > 80:
