@@ -9,7 +9,16 @@ from sqlmodel import SQLModel, Session, create_engine
 
 from .config import settings
 
-_connect_args = {"check_same_thread": False} if settings.database_url.startswith("sqlite") else {}
+def connection_options(url: str) -> dict:
+    if url.startswith("sqlite"):
+        return {"check_same_thread": False}
+    # Models use UTC datetimes in timestamp-without-time-zone columns. PostgreSQL
+    # otherwise casts aware inputs through its server timezone (+08 on server64),
+    # making outbox jobs appear eight hours in the future to the UTC scheduler.
+    return {"options": "-c timezone=UTC"}
+
+
+_connect_args = connection_options(settings.database_url)
 engine = create_engine(settings.database_url, echo=False, connect_args=_connect_args)
 
 _SQLITE_REQUIRED_COLUMNS = {

@@ -8,7 +8,8 @@
     "build": "vite build",
     "preview": "vite preview --outDir dist-prod",
     "lint": "eslint .",
-    "test:monitor": "node --test src/features/system-detail/components/monitorResources.test.js"
+    "test:monitor": "node --test src/features/system-detail/components/monitorResources.test.js",
+    "test:answers": "node --test src/features/diagnostics/answerSources.test.js"
   },
   "dependencies": {
     "@ant-design/icons-vue": "^7.0.1",

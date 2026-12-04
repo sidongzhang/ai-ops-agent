@@ -42,6 +42,10 @@ class ToolResult:
 
 
 def authorize(spec, ctx, arguments):
+    from .availability import unavailable_reason
+    blocked = unavailable_reason(ctx.deps, spec.name)
+    if blocked:
+        return blocked
     if spec.name == 'query_business_mysql' and not getattr(ctx.deps, 'business_mysql_query', None):
         return '此系统未配置或未测试通过平台数据库连接'
     if spec.name == 'query_prometheus' and getattr(ctx.deps, 'resource_query', None) and ctx.deps.descriptor.get('local') is not True:

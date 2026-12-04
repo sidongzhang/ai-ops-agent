@@ -98,7 +98,7 @@ def execute(config, body, *, testing=False):
     database = target['database']
     maximum = 100
     params = None
-    if testing:
+    if testing or body.operation == 'connection':
         sql = 'SELECT 1 AS connection_ok, DATABASE() AS database_name, VERSION() AS server_version'
     elif body.operation == 'tables':
         sql = ('SELECT TABLE_NAME AS table_name, TABLE_TYPE AS table_type, TABLE_COMMENT AS comment '

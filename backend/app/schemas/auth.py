@@ -18,3 +18,4 @@ class UserOut(BaseModel):
     email: EmailStr
     org_id: int
     role: str
+    collector_enabled: bool = True

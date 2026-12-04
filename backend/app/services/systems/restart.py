@@ -81,8 +81,15 @@ def build_restart_capability(
     durable_ready=bool(system.local or (collector and manager.restart_capabilities.get(collector.id)))
     enabled=enabled and durable_ready
 
+    from app.core.config import settings
+    if not settings.collector_enabled and not system.local:
+        enabled = False
+        collector_online = False
+        execution_mode = "unavailable"
     reason = ""
-    if not has_targets:
+    if not settings.collector_enabled and not system.local:
+        reason = "当前版本已关闭采集器和远程重启，数据查询使用平台直连"
+    elif not has_targets:
         reason = "当前系统没有配置可重启的 Docker 容器或 systemd 服务"
     elif not system.local and not collector:
         reason = "该远程系统未安装采集器，无法执行重启"

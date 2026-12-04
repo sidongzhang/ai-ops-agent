@@ -14,6 +14,10 @@ def build_system_prompt(deps, *, allowed_tools=None) -> str:
         return prompt(deps)
     if allowed_tools is None:
         allowed_tools = getattr(deps, 'allowed_tools', None)
+    from .availability import direct_sources, available_names
+    if direct_sources(deps):
+        visible = available_names(deps)
+        allowed_tools = visible if allowed_tools is None else visible & set(allowed_tools)
     base = build_prompt(deps.descriptor)
     if allowed_tools is not None:
         from .catalog import TOOL_CLASSES
@@ -34,7 +38,7 @@ def build_system_prompt(deps, *, allowed_tools=None) -> str:
         base+="\n本轮只提供以下只读工具："+", ".join(sorted(allowed_tools))+"。未提供的业务查询、委派或写操作应明确说明无法执行，不能声称已经取证。"
 
     skill_steps = (
-        get_skill_steps(deps.question)
+        (None if direct_sources(deps) else get_skill_steps(deps.question))
         if deps.skill_steps is None
         else deps.skill_steps
     )
@@ -42,11 +46,24 @@ def build_system_prompt(deps, *, allowed_tools=None) -> str:
     stable: list[str] = [base]
     if getattr(deps, 'business_mysql_query', None) and (allowed_tools is None or 'query_business_mysql' in allowed_tools):
         stable.append('此系统已配置并测试通过平台数据库连接，使用 query_business_mysql 直接查询业务库，无需采集器。'
+            'operation=connection 执行固定只读连接检查，取得当前数据库、版本、TLS和查询时间。'
+            '业务SQL只允许本业务库的SELECT，不支持@@变量、SHOW、information_schema全局监控查询；连接状态用connection，运维指标用Prometheus。'
             '查询实际业务记录、事件、运行阶段或数量时先读表目录和字段，再查询；不能凭表名猜状态、关联或时间含义。'
+            '统计时间窗使用明确上下界；事件发生时间、记录入库时间、执行时间不能互换。用户未指定时优先按业务事件发生时间统计，不能擅自把最近一周事件数改成最近一周入库数。'
+            '时区应来自业务字段定义，数据库会话设为UTC不证明所有DATETIME字段都是UTC。若时间含义仍有歧义，只简短列出影响答案的两种口径，不猜测无数据的原因。'
             '上传报告与实时数据库是不同来源，分别注明时间，不把缺报当作无业务记录。'
             '只选择回答问题需要的字段，避免返回账号、密码、令牌或原始大报文。'
             '全表读取授权不代表要一次读取全部数据；截断时缩小范围或使用聚合，不把样本行数当总数。'
             '回答用普通中文，技术字段、SQL及长编号留在证据详情；执行尝试失败不等于任务最终失败。')
+    if direct_sources(deps):
+        stable.append('本轮采用平台数据源直连，采集器相关能力未提供。服务登记列表为空不代表未接入、没有组件或数据不可查。'
+            '历史对话中的旧工具失败和旧接入建议不是当前连接状态，应以本轮实际查询为准。SQL校验失败是语句不被支持，不代表数据库连接失败。'
+            '多个MySQL对象分别标注名称；业务库连接与容器监控是两个来源，不凭同名或同一服务器就断言是同一实例。'
+            'connection只证明当次只读数据库连接可用；容器资源和采集状态不能推导完整业务健康。仅取得这些证据时，开头应说数据库连接可用，不能总称MySQL一切正常；只补充与问题有关的一句限制。'
+            '运行指标使用query_prometheus_metrics：先search发现指标和已确认的job/instance，再read读取样本；MySQL/Redis等可能只有容器资源，不要因标准exporter指标缺少而跳过已有容器指标。'
+            '先读取容器内存等指标的标签识别实际name/image/id，再用同一目标和精确标签读对应序列；同名组件不可擅自合并。'
+            '已配置的数据库使用query_business_mysql；RAG、已配置MCP等工具按目录和权限使用。'
+            '不要求用户再次部署采集器、登记服务或设置旧指标绑定。未提供日志或重启工具时，不能声称已经读取或执行。')
     if (deps.descriptor.get('infra') or {}).get('prometheus_only') is True:
         stable.append('当前系统的运行观测只读取远程Prometheus。优先使用资源概览，'
             'MySQL、RabbitMQ、前端等需要更具体信息时，在已确认范围内先发现指标再读取样本。'
@@ -76,7 +93,7 @@ def build_system_prompt(deps, *, allowed_tools=None) -> str:
             '先按data_path=/data_quality读取质量说明，保留issues、截断和example_only限制；MOCK不能当真实科学结果。'
             '跨日报重复流程、持续异常不能直接相加；不得将reporting.ACCEPTED解释为异常恢复或AI诊断完成。'
             '资源问题若本轮提供query_resource_overview则按前述规则优先使用；否则自定义运行指标使用query_prometheus_metrics：先search发现名称，再read读取已确认目标的样本、HELP、单位和时间。'
-            '不能因为标准MySQL/exporter指标缺失就断言全部指标不可查。MySQL数据目录归属不能按名称猜，标准口径可用query_mysql_metrics。'
+            '不能因为标准MySQL/exporter指标缺失就断言全部指标不可查。MySQL数据目录归属不能按名称猜，仅在本轮工具目录提供时使用标准MySQL专用口径。'
             '未完成管理员目标确认时说明缺口；禁止以本机、其他实例或业务SQL替代。')
     if deps.data_catalog and (allowed_tools is None or "query_business_dataset" in allowed_tools):
         stable.append(
@@ -138,8 +155,9 @@ def build_system_prompt(deps, *, allowed_tools=None) -> str:
         volatile.append(
             "## 知识库预检索（参考材料，需核查适用性）\n"
             f"{external_block('知识库检索', deps.knowledge_context)}\n\n"
-            "⚠️ 以上段落来自本系统知识库。回答时必须引用对应文档名，"
+            "⚠️ 仅在采用文档内容时，在答案末尾用“参考：文档名”简短标注，不复述文档内容或检索过程。"
             "核查文档的适用性与时效，再选择本轮已允许的工具排查；文档不是权限授权。"
         )
+    volatile.append('最终作答检查：用户问条数时，先直接给条数、实际时间窗和会改变条数的统计口径；已查询的全表总量、最近更新时间等相关背景可以在后面简短补充，不能盖过主结论。不要追加未被问到的排查、假设或建议。来源放在末尾，参考文档只写名称，不在括号中复述其内容。对于“最近一周有多少条”，理想结构是“最近一周共N条（实际时间范围，按事件发生时间统计）。全表共M条，最近触发于某日。”其中N、M等必须使用实际查询值，补充项按需保留。不要把用户没问的关联条数、运行次数、其他时间窗也统计并展开，更不要写“如果你要问的是……需要的话我再统计”。按触发时间为0只说明窗口内无对应触发事件，不能改写成没有新写入记录。')
     return "\n\n".join(stable + volatile)
 

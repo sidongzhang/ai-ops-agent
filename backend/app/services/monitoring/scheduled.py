@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from sqlmodel import Session, select
 
 from app.core.database import engine
+from app.core.config import settings
 from app.models.collectors import Collector
 from app.models.systems import MonitoredSystem, Service
 from app.services.descriptors.builder import system_to_descriptor
@@ -57,7 +58,7 @@ def run_scheduled_health_checks() -> dict:
         for system in systems:
             try:
                 from app.services.prometheus_connection import is_platform
-                if is_platform(system) or (not system.local and (system.infra or {}).get('prometheus_only') is True):
+                if is_platform(system) or (not system.local and (not settings.collector_enabled or (system.infra or {}).get('prometheus_only') is True)):
                     skipped += 1
                     continue
                 monitoring = get_monitoring_config(system)

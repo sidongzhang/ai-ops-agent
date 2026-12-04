@@ -176,7 +176,7 @@ def outcome_for_text(text: str) -> tuple[str, str]:
                         '未找到 Kafka 容器', '未找到 Prometheus 地址', '未找到 Redis 服务',
                         '当前系统未启用', '当前系统未配置', 'docker inspect ')):
         return 'error', 'connector_unavailable'
-    if body.startswith(('报告查询无法确认：', '报告查询尚未配置', '尚未完成Prometheus指标绑定', 'MySQL指标不可用：', '指标查询不可用：', '资源查询不可用：')):
+    if body.startswith(('业务数据库查询失败：', '报告查询无法确认：', '报告查询尚未配置', '尚未完成Prometheus指标绑定', 'MySQL指标不可用：', '指标查询不可用：', '资源查询不可用：')):
         return 'error', 'connector_unavailable'
     if body.startswith('外部业务SQL通道已关闭'):
         return 'denied', 'external_sql_disabled'

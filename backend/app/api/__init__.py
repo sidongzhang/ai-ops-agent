@@ -31,7 +31,12 @@ from . import (
     workflow_pending,
 )
 
-ROUTERS = (
+from app.core.config import settings
+
+COLLECTOR_ROUTERS = (collectors.router, collector_gateway.router, collector_exec.router,
+                     internal_collector.router, websocket.router)
+
+BASE_ROUTERS = (
     business_mysql.router,
     external_reports.router,
     prometheus_access.router,
@@ -47,12 +52,8 @@ ROUTERS = (
     knowledge_base.router,
     diagnose.router,
     diagnosis_chats.router,
-    collectors.router,
-    collector_gateway.router,
-    collector_exec.router,
     incidents.router,
     internal_agent_tools.router,
-    internal_collector.router,
     messages.router,
     metrics.router,
     ops_metrics.router,
@@ -60,9 +61,15 @@ ROUTERS = (
     tokens.router,
     workflow.router,
     workflow_pending.router,
-    websocket.router,
     feishu_webhook.router,
 )
+
+def enabled_routers():
+    return BASE_ROUTERS + (COLLECTOR_ROUTERS if settings.collector_enabled else ())
+
+
+ROUTERS = enabled_routers()
+
 
 __all__ = [
     "ROUTERS",

@@ -158,7 +158,7 @@ const enabledServicesCount = computed(() => system.value?.services?.filter((serv
 const registeredServices = computed(() => system.value?.services || [])
 const hasRegisteredService = (matcher) => registeredServices.value.some((service) => matcher(service))
 const hasHttpServices = computed(() => hasRegisteredService((service) => service.connector === 'http'))
-const directPrometheus = computed(() => system.value?.infra?.prometheus_mode === 'platform' || system.value?.infra?.prometheus_connection?.mode === 'platform' || Boolean(system.value && !system.value.local && !system.value.collector_configured))
+const directPrometheus = computed(() => system.value?.collector_enabled === false || system.value?.infra?.prometheus_mode === 'platform' || system.value?.infra?.prometheus_connection?.mode === 'platform' || Boolean(system.value && !system.value.local && !system.value.collector_configured))
 const hasPrometheusService = computed(() => Boolean(system.value?.infra?.prometheus_connection) || hasRegisteredService((service) => {
   const config = service.config || {}
   const name = String(service.name || '').toLowerCase()
@@ -571,7 +571,7 @@ onMounted(async () => {
             </div>
           </section>
           <details class="advanced-settings" :open="advancedSettingsOpen" @toggle="advancedSettingsOpen = $event.target.open">
-            <summary><strong>高级设置</strong><span>服务、采集器、告警与其他管理</span></summary>
+            <summary><strong>高级设置</strong><span>{{ system.collector_enabled === false ? '报告接入与其他管理' : '服务、采集器、告警与其他管理' }}</span></summary>
             <div v-if="advancedSettingsOpen" class="advanced-settings-content">
           <div v-if="hasAnyServices && !directPrometheus" ref="monitoringSectionRef">
           <a-card class="panel-card config-section-card" title="巡检与告警">
@@ -596,7 +596,7 @@ onMounted(async () => {
           </div>
 
           <KnowledgeBaseCard :system-id="props.id" />
-          <div ref="servicesSectionRef">
+          <div v-if="system.collector_enabled !== false" ref="servicesSectionRef">
           <a-card class="panel-card config-section-card" title="接入服务">
             <ServicesConfigCard
               :system-id="props.id"

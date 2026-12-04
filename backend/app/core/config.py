@@ -68,6 +68,7 @@ class Settings(BaseSettings):
 
     # 运行环境：dev / production。production 下安全配置缺失时拒绝启动（fail-fast）。
     environment: str = "dev"
+    collector_enabled: bool = True  # Compatibility switch; server64 disables collectors for this release.
 
     # 数据层：dev 用 SQLite，生产改成 postgresql+psycopg://... 即可
     database_url: str = f"sqlite:///{os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'dev.db')}"

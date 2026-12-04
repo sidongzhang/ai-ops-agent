@@ -157,7 +157,7 @@ def _remote_command(session: Session, system):
             except (ValueError, LookupError) as exc:
                 return {'ok': False, 'result': str(exc), 'mode': 'platform'}
         return platform_command
-    if system.local:
+    if system.local or not settings.collector_enabled:
         return None
     system_id = system.id
     collector = select_online_collector(session, system_id)
@@ -235,7 +235,7 @@ def _archive_access(session: Session, system, org_id: int):
     """
     from app.core.security import decrypt_sensitive_fields
 
-    if system.local:
+    if system.local or not settings.collector_enabled:
         return None, None, None, None
     infra = decrypt_sensitive_fields(system.infra or {})
     base_path = str((infra.get("archive") or {}).get("base_path") or "").strip()

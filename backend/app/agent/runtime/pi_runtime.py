@@ -106,7 +106,9 @@ class PiRuntime:
             from ..harness.repair_followup import allowed_tools
             deps.allowed_tools=allowed_tools(opts['followup_profile'])
         if chat_only: deps.allowed_tools=frozenset()
-        directory=[t for t in pi_tool_directory() if deps.allowed_tools is None or t['name'] in deps.allowed_tools]
+        from ..harness.availability import unavailable_reason
+        directory=[t for t in pi_tool_directory() if (deps.allowed_tools is None or t['name'] in deps.allowed_tools)
+                   and not unavailable_reason(deps, t['name'])]
         if not deps.resource_query:
             directory = [t for t in directory if t['name'] != 'query_resource_overview']
         elif deps.descriptor.get('local') is not True:

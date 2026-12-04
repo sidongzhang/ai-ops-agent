@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from sqlmodel import Session
 
 from app.core.security import encrypt_sensitive_fields, mask_sensitive_fields
+from app.core.config import settings
 from app.models.auth import User
 from app.models.systems import MonitoredSystem, Service
 from app.repositories.systems import (
@@ -77,6 +78,7 @@ def _build_system_out(
     monitoring = get_monitoring_config(system)
     return SystemOut(
         collector_configured=collector is not None,
+        collector_enabled=settings.collector_enabled,
         id=system.id,
         org_id=system.org_id,
         key=system.key,

@@ -1,5 +1,8 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { useAuthStore } from '../stores/auth'
+import DirectConnectionGuide from './DirectConnectionGuide.vue'
+const auth = useAuthStore()
 
 const active = ref('entry')
 
@@ -105,7 +108,8 @@ onUnmounted(() => window.removeEventListener('scroll', onScroll))
 </script>
 
 <template>
-  <div class="guide-page">
+  <DirectConnectionGuide v-if="auth.user?.collector_enabled === false" />
+  <div v-else class="guide-page">
     <header class="guide-hero">
       <div>
         <p class="hero-eyebrow">接入与使用</p>

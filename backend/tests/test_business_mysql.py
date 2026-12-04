@@ -92,6 +92,8 @@ def ready(db, driver):
     'CALL do_work()', 'SELECT 1; SELECT 2', 'SELECT SLEEP(10)', 'SELECT BENCHMARK(9999, 1)',
     "SELECT LOAD_FILE('/etc/passwd')", "SELECT * FROM t_trigger INTO OUTFILE '/tmp/a'",
     'SELECT * FROM t_trigger FOR UPDATE', 'SELECT * FROM mysql.user',
+    'SELECT * FROM t_trigger WHERE id=1 AND SLEEP(10)=0',
+    "SELECT * FROM t_trigger WHERE id=1 OR LOAD_FILE('/etc/passwd') IS NOT NULL",
     'SELECT * FROM information_schema.TABLES', 'SELECT @@version',
     'SELECT /*!50000 SLEEP(10) */ 1', 'SELECT algp.abs(1)',
     'WITH x AS (DELETE FROM t_trigger) SELECT * FROM x',
@@ -266,3 +268,23 @@ def test_monitor_bundle_has_no_database_credentials(db):
 @pytest.mark.parametrize('url', ['jdbc:mysql://user:pw@host/algp', 'jdbc:mysql://host/mysql?sslMode=DISABLED', 'http://host/algp', 'jdbc:mysql://host:99999/algp'])
 def test_address_rejects_embedded_credentials_or_driver_overrides(url):
     with pytest.raises(ValueError): parse_address(url)
+
+
+def test_live_connection_operation_is_fixed_readonly_and_contains_no_secrets(db, driver):
+    ready(db, driver)
+    result = service.query(db, 1, 1, service.Query(operation='connection'), 'owner')
+    assert result['rows'][0]['connection_ok'] == 1
+    assert result['rows'][0]['database_name'] == 'algp'
+    assert result['execution_location'] == 'platform'
+    assert result['operation'] == 'connection'
+    assert 'fixture-db-secret' not in json.dumps(result)
+    assert driver.calls[-1][0] == 'SELECT 1 AS connection_ok, DATABASE() AS database_name, VERSION() AS server_version'
+
+
+@pytest.mark.parametrize('where', [
+    "trig_date >= '2026-11-27 00:00:00' AND trig_date < '2026-12-04 00:00:00'",
+    "(type='GBM' OR type='GECAM') AND trig_date >= '2026-11-27 00:00:00'",
+])
+def test_guard_accepts_bounded_event_counts_and_boolean_filters(where):
+    sql = validate_sql('SELECT COUNT(*) AS count FROM t_trigger WHERE ' + where, 'algp', 100)
+    assert 'WHERE' in sql and 'AND' in sql and sql.endswith('LIMIT 101')

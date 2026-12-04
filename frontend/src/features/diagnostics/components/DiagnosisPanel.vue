@@ -237,16 +237,6 @@ function requestRestart(name) {
     <div ref="chatBox" class="chat-box chat-box--tall">
       <a-spin v-if="historyLoading && messages.length === 0" class="history-spin" tip="加载诊断历史..." />
 
-      <a-alert
-        v-if="restartCapability"
-        class="restart-alert"
-        :type="restartCapability.enabled ? 'info' : 'warning'"
-        show-icon
-        :message="restartCapability.enabled
-          ? `重启能力已就绪：${restartCapability.execution_mode === 'local' ? '平台本机执行' : '采集器远程执行'}`
-          : (restartCapability.reason || '当前系统暂不支持自动重启')"
-      />
-
       <a-empty
         v-if="messages.length === 0"
         description="问问 AI：这个系统现在有没有问题？"
@@ -276,7 +266,7 @@ function requestRestart(name) {
             </div>
           </div>
           <div v-else class="agent-response">
-            <AnswerPresentation :status="message.status" :progress="message.text" :stream="message.answerStream" :preparation="message.preparation" :validation="message.evidenceValidation" :unverified="message.unverifiedReason">
+            <AnswerPresentation :tool-calls="message.toolCalls" :status="message.status" :progress="message.text" :stream="message.answerStream" :preparation="message.preparation" :validation="message.evidenceValidation" :unverified="message.unverifiedReason">
               <template #draft="{ text }"><div class="md" v-html="renderMd(text)" /></template>
               <div v-if="message.status !== 'running'" class="agent-answer md" v-html="renderMd(message.text)" />
               <RepairProposal v-if="message.repair" :repair="message.repair" :system-id="systemId" :can-approve="!!restartCapability?.has_permission"

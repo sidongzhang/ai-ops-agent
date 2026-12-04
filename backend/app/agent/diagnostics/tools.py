@@ -490,7 +490,8 @@ async def consult_specialists(ctx: RunContext[AgentDeps], task: str, specialists
 def query_business_mysql(ctx: RunContext[AgentDeps], operation: str = 'tables', table: str = '', sql: str = '', offset: int = 0) -> str:
     """通过平台直接查询本系统已配置且测试成功的业务 MySQL，无需采集器。
 
-    operation=tables 查看表名和注释；schema 配合 table 查看字段；query 配合 sql 执行单条 SELECT。
+    operation=connection 固定只读检查当前连接、数据库与版本；tables 查看表名和注释；schema 配合 table 查看字段；query 配合 sql 执行单条 SELECT。
+    不接受 SHOW、@@变量或information_schema全局监控SQL。数据库连接检查用connection；连接数、CPU等运维指标从Prometheus读取。
     先核对表结构再查询；所有表仅限已授权业务库，不查其他库、不写入、不调用存储过程。
     查询受超时/返回行数限制。truncated=true 时只代表部分数据；统计应使用 COUNT/SUM 等聚合。
     tables/schema 返回 next_offset 时可用 offset 续读。今天的时间范围须明确时区；重试失败次数不能充当最终失败任务数。

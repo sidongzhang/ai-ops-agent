@@ -36,15 +36,22 @@ from app.services.diagnostics.templates import (
 )
 from app.services.diagnostics.reports import save_diagnosis_report
 from app.services.systems.service import require_system
+from app.core.config import settings
 
 log = logging.getLogger(__name__)
 
 
 def _evidence_sources(steps: str, tool_calls: list[dict]) -> list[str]:
-    combined = " ".join([steps, *(call.get("tool", "") for call in tool_calls)])
+    from app.agent.harness.evidence import evidence_available, REPORT_EVIDENCE_TOOLS, outcome_for_text
+    combined = " ".join(call.get("tool", "") for call in tool_calls
+        if call.get("status") == "success" and outcome_for_text(str(call.get("output") or ""))[0] == "success"
+        and (call.get("tool") not in REPORT_EVIDENCE_TOOLS or evidence_available([call])))
     source_map = (
         ("服务健康检查", ("check_service", "list_services")),
-        ("Prometheus 指标", ("query_prometheus",)),
+        ("Prometheus 指标", ("query_prometheus", "query_mysql_metrics", "query_resource_overview")),
+        ("业务数据库", ("query_business_mysql",)),
+        ("上报业务报告", ("query_uploaded_reports",)),
+        ("已配置外部工具", ("mcp_call",)),
         ("服务日志", ("read_logs", "search_logs")),
         ("Redis 运行数据", ("run_redis_command",)),
         ("Kafka 运行数据", ("run_kafka_command",)),
@@ -779,6 +786,8 @@ def diagnose_system(
             )
     services = list_enabled_services_for_system(session, system.id)
     descriptor = system_to_descriptor(system, services)
+    from app.services.prometheus_connection import is_platform
+    direct_data_sources = not settings.collector_enabled or is_platform(system)
     from app.agent.harness.repair_followup import detect, build_profile, metadata as followup_metadata
     kind = detect(intent, special=bool(images), native_resume=bool(message_history or prompt_override))
     current_report = session.get(DiagnosisReport, existing_report_id) if existing_report_id else None
@@ -787,8 +796,8 @@ def diagnose_system(
     followup_profile = build_profile(kind, scoped_source, descriptor,
         _followup_capabilities(session, system, services, actor_id), current_chat_id=current_chat_id) if kind else None
     availability_only = is_availability_question(intent) and not images and not follow_up_report_id and not message_history
-    template = None if followup_profile else match_skill(intent, _disabled_template_names(system))
-    if availability_only and template and template["name"] == "health_check":
+    template = None if followup_profile or direct_data_sources else match_skill(intent, _disabled_template_names(system))
+    if availability_only and not direct_data_sources and template and template["name"] == "health_check":
         template = {**template, "steps": AVAILABILITY_STEPS}
     else:
         availability_only = False
@@ -922,9 +931,9 @@ def diagnose_system(
             business_dataset_query=dataset_query,
             business_mysql_query=_business_mysql_provider(system, org_id, actor_id),
             uploaded_report_query=_uploaded_report_query(system, org_id),
-            mysql_metrics_query=_mysql_metrics_query(system, org_id),
-            prometheus_metrics_query=_prometheus_metrics_query(system, org_id),
-            resource_query=_resource_provider(system.id, org_id, cancel_token) if ops_resources else None,
+            mysql_metrics_query=None if direct_data_sources else _mysql_metrics_query(system, org_id),
+            prometheus_metrics_query=(_prometheus_metrics_query(system, org_id) if not direct_data_sources or (is_platform(system) and (descriptor.get('infra', {}).get('prometheus_scope') or {}).get('mode') == 'platform') else None),
+            resource_query=_resource_provider(system.id, org_id, cancel_token) if ops_resources and not direct_data_sources else None,
             archive_list=archive_list,
             archive_read=archive_read,
             archive_fetch=archive_fetch,
@@ -1049,7 +1058,7 @@ def diagnose_system(
         enabled=app_settings.diagnosis_evidence_guard,
     )
 
-    if availability_only:
+    if availability_only and not direct_data_sources:
         from app.agent.harness.evidence import evidence_available
 
         health_calls = [call for call in run.tool_calls if call.get("tool") == "list_services"]

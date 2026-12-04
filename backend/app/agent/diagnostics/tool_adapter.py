@@ -36,6 +36,9 @@ def bind_tool(spec):
 
 
 async def prepare_allowed_tool(ctx, definition):
+    from ..harness.availability import unavailable_reason
+    if unavailable_reason(ctx.deps, definition.name):
+        return None
     if definition.name == 'query_business_mysql' and not getattr(ctx.deps, 'business_mysql_query', None):
         return None
     if definition.name == 'query_prometheus' and ctx.deps.resource_query and ctx.deps.descriptor.get('local') is not True:

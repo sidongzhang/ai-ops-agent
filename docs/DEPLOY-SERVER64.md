@@ -52,6 +52,20 @@ API 运行单进程，以兼容当前采集器 WebSocket 桥；普通任务和�
 
 依赖版本以 `runtime/services/conda-meta/` 和项目 Python/npm 锁文件为准。基础环境由 conda-forge 的 Python 3.12、PostgreSQL 16、pgvector、redis-server、uv 构建，无需管理员权限。修改服务配置后运行 `systemctl --user daemon-reload`；查看 `logs/` 和 `journalctl --user -u aiops-api` 排错。
 
-公网隧道的启动预检误判连通性；实际 IPv6 HTTP/2 四路连接验证成功，因此配置跳过预检。运行时仍以连接日志及公网健康检查判断可用性。模型 API 和 GitHub 沿用当前服务器 127.0.0.1:17894 代理，该代理的持续可用性是外部依赖，不等于平台已经获得独立外网出口。
+公网隧道的启动预检误判连通性；实际 IPv6 HTTP/2 四路连接验证成功，因此配置跳过预检。运行时仍以连接日志及公网健康检查判断可用性。DeepSeek API 已从 64 验证直连认证和模型请求；私有 app.env 的 NO_PROXY 与 no_proxy 均包含 api.deepseek.com，避免模型请求依赖 Mac 代理。其他目的地址（包括 GitHub）继续按原有代理配置运行，其持续可用性仍是外部依赖。
 
 非敏感服务配置快照在 deploy/server64；真实配置仍在专属目录 config。修改后同步这两处并提交配置快照，切勿提交 app.env。
+
+## 数据库会话时区
+
+应用连接 PostgreSQL 时固定会话 timezone=UTC，不修改共享服务器的全局时区。现有模型使用 timestamp without time zone 列，调度器按 UTC 解读；若会话沿用 +08 时区，带时区参数会在写入时偏移八小时，使诊断 outbox 的派发时间落在未来。API、worker、beat 需一起更新连接配置。
+
+真实 PostgreSQL 的回归测试只执行 SELECT 和事务内会话设置，不写应用数据：设置 AIOPS_TEST_POSTGRES_URL 后运行 backend/tests/test_database_timezone.py。完整单元测试显式使用 ENVIRONMENT=dev 和独立 SQLite 测试库；生产沙箱限制保持启用。
+
+## 当前数据源模式
+
+64 的私有配置设置 `COLLECTOR_ENABLED=false`。本次发布不挂载采集器注册、下载、配置拉取、上报、命令桥和 WebSocket 路由，不再通过采集器执行远程巡检、日志读取或重启。旧记录保留，页面隐藏相关入口。需要恢复兼容模式时须由维护者显式修改开关并重启，不会因查询失败自动恢复。
+
+Agent 使用统一能力过滤：模型工具目录和实际执行网关同时屏蔽旧入口，Pydantic 与 Pi 采用相同规则。知识库、平台 Prometheus 目录与样本、业务 MySQL、已配置授权工具继续使用；空服务登记列表不是未接入的证据。数据库 `connection` 是固定只读连接/版本检查，业务 SELECT 仍限定已授权业务库，不开放系统变量或全库管理查询。
+
+新回归覆盖开关关闭后的路由、工具隐藏与网关拒绝、RAG/自定义工具保留、固定数据库连接检查、失败查询不计成功证据。兼容模式的完整测试使用 `COLLECTOR_ENABLED=true`，关闭模式由专项测试及实际部署验证。

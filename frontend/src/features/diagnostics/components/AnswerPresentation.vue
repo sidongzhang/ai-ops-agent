@@ -4,6 +4,9 @@
     <p v-else-if="notice" class="answer-notice" role="status">{{ notice }}</p>
     <slot v-if="activeDraft" name="draft" :text="activeDraft" />
     <slot />
+    <footer v-if="status === 'success' && sourceBadges.length" class="answer-sources" aria-label="信息来源">
+      <span class="source-caption">来源</span><span v-for="source in sourceBadges" :key="source.key" class="source-badge">{{ source.label }}</span><time v-if="sourceTime" :title="sourceTime">查询于 {{ sourceTime }}</time>
+    </footer>
     <details class="answer-details">
       <summary>查看详情</summary>
       <div class="answer-details__body"><slot name="details" /></div>
@@ -11,9 +14,15 @@
   </div>
 </template>
 <script>
+import { answerSources } from '../answerSources'
 export default {
-  props: { status: String, progress: String, stream: Object, preparation: Object, validation: Object, unverified: [String, Boolean] },
+  props: { toolCalls: { type: Array, default: () => [] }, status: String, progress: String, stream: Object, preparation: Object, validation: Object, unverified: [String, Boolean] },
   computed: {
+    sourceBadges() { return answerSources(this.toolCalls) },
+    sourceTime() {
+      const stamp = Math.max(...this.sourceBadges.map(item => item.timestamp || 0))
+      return Number.isFinite(stamp) && stamp > 0 ? new Date(stamp).toLocaleString('zh-CN', { hour12: false }) : ''
+    },
     activeDraft() {
       if (this.status === 'success') return ''
       const messages = ((this.stream || {}).messages || []).filter(m => m.text && m.state !== 'failed' && m.state !== 'process')
@@ -41,6 +50,7 @@ export default {
 </script>
 <style scoped>
 .answer-presentation { min-width: 0; }
+.answer-sources { display:flex; flex-wrap:wrap; align-items:center; gap:7px; margin-top:18px; color:var(--text-secondary,#64748b); font-size:11px; }.source-caption { margin-right:2px; }.source-badge { padding:3px 8px; background:var(--body-bg,#f1f5f9); border:1px solid var(--border-color,#e2e8f0); border-radius:5px; }.answer-sources time { font-size:11px; margin-left:4px; }
 .answer-progress, .answer-notice { font-size: 12px; line-height: 1.65; margin: 0 0 10px; overflow-wrap: anywhere; }
 .answer-progress { color: var(--text-subtle, #707a7b); }
 .answer-notice { color: var(--warning-color, #92692a); }

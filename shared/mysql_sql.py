@@ -45,7 +45,8 @@ def validate_sql(sql, database, row_limit):
             or node.catalog or (node.db and node.db != database)
         ):
             raise ValueError('只允许查询当前业务库中的表或视图')
-        if isinstance(node, exp.Func):
+        # sqlglot models boolean AND/OR as Func too; their child calls are still validated.
+        if isinstance(node, exp.Func) and not isinstance(node, exp.Connector):
             name = node.name.upper() if isinstance(node, exp.Anonymous) else node.sql_name().upper()
             if name not in _FUNCTIONS:
                 raise ValueError(f'此只读入口不支持函数 {name}')

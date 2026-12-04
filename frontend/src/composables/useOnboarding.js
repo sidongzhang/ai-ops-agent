@@ -20,7 +20,7 @@ export function useOnboarding(system) {
 
   const steps = computed(() => {
     if (!system.value) return []
-    if (system.value.infra?.prometheus_mode === 'platform' || (!system.value.local && !system.value.collector_configured)) {
+    if (system.value.collector_enabled === false || system.value.infra?.prometheus_mode === 'platform' || (!system.value.local && !system.value.collector_configured)) {
       const config = system.value.infra?.prometheus_connection
       const tested = Boolean(config?.last_test?.ok && config.last_test.revision === config.revision)
       return [
