@@ -37,7 +37,7 @@ class Binding(BaseModel):
 
 class Query(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
-    operation: Literal['connection', 'tables', 'schema', 'query'] = 'tables'
+    operation: Literal['connection', 'status', 'tables', 'schema', 'query'] = 'tables'
     table: str = Field(default='', max_length=128)
     sql: str = Field(default='', max_length=12000)
     offset: int = Field(default=0, ge=0, le=10000)

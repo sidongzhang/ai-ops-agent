@@ -59,6 +59,12 @@ def driver(monkeypatch):
         def execute(self, sql, params=None):
             calls.append((sql, params)); self.sql = sql
         def fetchmany(self, n):
+            if self.sql.startswith('SHOW GLOBAL STATUS'):
+                return [{'Variable_name': 'Threads_connected', 'Value': '14'},
+                        {'Variable_name': 'Slow_queries', 'Value': '4'}]
+            if self.sql.startswith('SHOW GLOBAL VARIABLES'):
+                return [{'Variable_name': 'max_connections', 'Value': '151'},
+                        {'Variable_name': 'slow_query_log', 'Value': 'OFF'}]
             if 'connection_ok' in self.sql:
                 return [{'connection_ok': 1, 'database_name': 'algp', 'server_version': '8.0.fixture'}]
             if 'information_schema.TABLES' in self.sql:
@@ -288,3 +294,34 @@ def test_live_connection_operation_is_fixed_readonly_and_contains_no_secrets(db,
 def test_guard_accepts_bounded_event_counts_and_boolean_filters(where):
     sql = validate_sql('SELECT COUNT(*) AS count FROM t_trigger WHERE ' + where, 'algp', 100)
     assert 'WHERE' in sql and 'AND' in sql and sql.endswith('LIMIT 101')
+
+
+def test_server_status_is_fixed_audited_readonly_and_ignores_arbitrary_sql(db, driver):
+    ready(db, driver)
+    before = len(driver.calls)
+    result = service.query(db, 1, 1, service.Query(operation='status', sql='SHOW ALL SECRETS'), 'owner')
+    assert result['operation'] == 'status'
+    rows = {r['name']: r['value'] for r in result['rows']}
+    assert rows['Threads_connected'] == '14'
+    assert rows['max_connections'] == '151'
+    assert rows['slow_query_log'] == 'OFF' and rows['Slow_queries'] == '4'
+    calls = [sql for sql, _ in driver.calls[before:]]
+    assert 'START TRANSACTION READ ONLY' in calls
+    assert calls[-2:] == [reader._STATUS_SQL, reader._VARIABLES_SQL]
+    assert not any('SECRETS' in sql for sql in calls)
+    assert 'fixture-db-secret' not in json.dumps(result)
+    assert '累计' in result['note'] and 'QPS' in result['note']
+    assert driver.opened[-1][1].closed
+    assert db.exec(select(AuditLog).where(AuditLog.event_type=='database_connection.queried')).all()
+
+
+def test_status_permission_failure_is_not_an_empty_or_zero_result(db, driver, monkeypatch):
+    ready(db, driver)
+    def denied(cursor):
+        raise pymysql.err.OperationalError(1142, 'permission denied')
+    monkeypatch.setattr(reader, 'read_server_status', denied)
+    with pytest.raises(ValueError, match='权限'):
+        service.query(db, 1, 1, service.Query(operation='status'), 'owner')
+    assert driver.opened[-1][1].closed
+    entries = db.exec(select(AuditLog).where(AuditLog.event_type=='database_connection.queried')).all()
+    assert entries[-1].status == 'failed'

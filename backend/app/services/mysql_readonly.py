@@ -93,6 +93,21 @@ def value_for_json(value):
     return str(value)[:2000], True
 
 
+
+# Fixed, non-sensitive server observations. User SQL still stays inside its business database.
+_STATUS_SQL = "SHOW GLOBAL STATUS WHERE Variable_name IN ('Threads_connected','Threads_running','Max_used_connections','Questions','Queries','Slow_queries','Uptime','Connections','Aborted_connects','Aborted_clients')"
+_VARIABLES_SQL = "SHOW GLOBAL VARIABLES WHERE Variable_name IN ('max_connections','slow_query_log','long_query_time','log_output','performance_schema')"
+
+
+def read_server_status(cursor):
+    rows = []
+    for kind, sql in [('status', _STATUS_SQL), ('variable', _VARIABLES_SQL)]:
+        cursor.execute(sql)
+        for item in cursor.fetchmany(25):
+            rows.append({'kind': kind, 'name': item['Variable_name'], 'value': item['Value']})
+    return rows
+
+
 def execute(config, body, *, testing=False):
     target = parse_address(config['jdbc_url'])
     database = target['database']
@@ -100,6 +115,8 @@ def execute(config, body, *, testing=False):
     params = None
     if testing or body.operation == 'connection':
         sql = 'SELECT 1 AS connection_ok, DATABASE() AS database_name, VERSION() AS server_version'
+    elif body.operation == 'status':
+        sql = ''  # Executed only by read_server_status's fixed statements below.
     elif body.operation == 'tables':
         sql = ('SELECT TABLE_NAME AS table_name, TABLE_TYPE AS table_type, TABLE_COMMENT AS comment '
                'FROM information_schema.TABLES WHERE TABLE_SCHEMA=%s ORDER BY TABLE_NAME LIMIT %s OFFSET %s')
@@ -128,27 +145,33 @@ def execute(config, body, *, testing=False):
         cursor.execute("SET SESSION sql_mode='STRICT_TRANS_TABLES,NO_BACKSLASH_ESCAPES'")
         cursor.execute("SET SESSION time_zone='+00:00'")
         cursor.execute('START TRANSACTION READ ONLY')
-        cursor.execute(sql, params)
-        if cursor.description and len(cursor.description) > 80:
-            raise ValueError('查询列数过多，请只选择回答问题需要的字段')
-        columns = [str(column[0]) for column in cursor.description or []]
-        raw = cursor.fetchmany(maximum + 1)
-        rows, cut, size = [], len(raw) > maximum, 0
-        for row in raw[:maximum]:
-            rendered = {}
-            for key, value in row.items():
-                rendered[key], shortened = value_for_json(value)
-                cut |= shortened
-            size += len(json.dumps(rendered, ensure_ascii=False).encode('utf-8'))
-            if size > 48000:
-                cut = True
-                break
-            rows.append(rendered)
+        if not testing and body.operation == 'status':
+            rows = read_server_status(cursor)
+            columns, cut = ['kind', 'name', 'value'], False
+        else:
+            cursor.execute(sql, params)
+            if cursor.description and len(cursor.description) > 80:
+                raise ValueError('查询列数过多，请只选择回答问题需要的字段')
+            columns = [str(column[0]) for column in cursor.description or []]
+            raw = cursor.fetchmany(maximum + 1)
+            rows, cut, size = [], len(raw) > maximum, 0
+            for row in raw[:maximum]:
+                rendered = {}
+                for key, value in row.items():
+                    rendered[key], shortened = value_for_json(value)
+                    cut |= shortened
+                size += len(json.dumps(rendered, ensure_ascii=False).encode('utf-8'))
+                if size > 48000:
+                    cut = True
+                    break
+                rows.append(rendered)
         result = {'operation': 'test' if testing else body.operation, 'database': database,
             'rows': rows, 'columns': columns, 'returned_count': len(rows), 'truncated': cut,
             'queried_at': datetime.now(timezone.utc).isoformat(), 'session_timezone': 'UTC',
             'execution_location': 'platform', 'tls_enabled': config.get('tls_enabled', True),
             'note': '仅查询当前系统配置的业务库；DATETIME字段时区按业务说明核对；失败尝试不等于最终失败任务'}
+        if not testing and body.operation == 'status':
+            result['note'] = '服务器级即时状态；连接数包含本次查询连接。Questions、Queries、Slow_queries、Connections为累计计数，不能当作今日次数或当前QPS；QPS需比较同一服务器两次快照并核对计数重置。此入口不读取慢SQL正文、错误日志、文件路径或其他账号信息。'
         if not testing and body.operation in {'tables', 'schema'}:
             result['next_offset'] = body.offset + len(rows) if len(raw) > len(rows) else None
         return result

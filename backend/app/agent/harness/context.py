@@ -46,8 +46,8 @@ def build_system_prompt(deps, *, allowed_tools=None) -> str:
     stable: list[str] = [base]
     if getattr(deps, 'business_mysql_query', None) and (allowed_tools is None or 'query_business_mysql' in allowed_tools):
         stable.append('此系统已配置并测试通过平台数据库连接，使用 query_business_mysql 直接查询业务库，无需采集器。'
-            'operation=connection 执行固定只读连接检查，取得当前数据库、版本、TLS和查询时间。'
-            '业务SQL只允许本业务库的SELECT，不支持@@变量、SHOW、information_schema全局监控查询；连接状态用connection，运维指标用Prometheus。'
+            'operation=connection 执行固定只读连接检查，取得当前数据库、版本、TLS和查询时间；operation=status 执行固定只读服务器状态查询，可直接获取连接数、连接上限、运行时长、累计查询/慢查询次数和慢查询日志开关。MySQL状态问题优先读取status，不因Prometheus缺少标准指标而说这些信息不可查。'
+            '业务SQL只允许本业务库的SELECT，不支持@@变量、SHOW、information_schema全局监控查询；连接状态用connection，数据库基础状态用status，CPU/内存等资源用Prometheus。'
             '查询实际业务记录、事件、运行阶段或数量时先读表目录和字段，再查询；不能凭表名猜状态、关联或时间含义。'
             '统计时间窗使用明确上下界；事件发生时间、记录入库时间、执行时间不能互换。用户未指定时优先按业务事件发生时间统计，不能擅自把最近一周事件数改成最近一周入库数。'
             '时区应来自业务字段定义，数据库会话设为UTC不证明所有DATETIME字段都是UTC。若时间含义仍有歧义，只简短列出影响答案的两种口径，不猜测无数据的原因。'
@@ -59,6 +59,7 @@ def build_system_prompt(deps, *, allowed_tools=None) -> str:
         stable.append('本轮采用平台数据源直连，采集器相关能力未提供。服务登记列表为空不代表未接入、没有组件或数据不可查。'
             '历史对话中的旧工具失败和旧接入建议不是当前连接状态，应以本轮实际查询为准。SQL校验失败是语句不被支持，不代表数据库连接失败。'
             '多个MySQL对象分别标注名称；业务库连接与容器监控是两个来源，不凭同名或同一服务器就断言是同一实例。'
+            'status的连接数包括当前查询连接，累计计数不等于今日次数；QPS至少需要两个有效快照及时间差，不能用累计数冒充当前速率。slow_query_log=OFF只能说明慢日志当前关闭；累计Slow_queries仍可非零，也不能据此声称从未有慢查询。'
             'connection只证明当次只读数据库连接可用；容器资源和采集状态不能推导完整业务健康。仅取得这些证据时，开头应说数据库连接可用，不能总称MySQL一切正常；只补充与问题有关的一句限制。'
             '运行指标使用query_prometheus_metrics：先search发现指标和已确认的job/instance，再read读取样本；MySQL/Redis等可能只有容器资源，不要因标准exporter指标缺少而跳过已有容器指标。'
             '先读取容器内存等指标的标签识别实际name/image/id，再用同一目标和精确标签读对应序列；同名组件不可擅自合并。'
